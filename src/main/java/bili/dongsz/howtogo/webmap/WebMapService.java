@@ -5,11 +5,9 @@ import bili.dongsz.howtogo.RoadConfig;
 import bili.dongsz.howtogo.api.ClientScheduler;
 import bili.dongsz.howtogo.client.AddonRoadStore;
 import bili.dongsz.howtogo.client.Destinations;
-import bili.dongsz.howtogo.client.MtrTransit;
 import bili.dongsz.howtogo.client.PlaceDetailStore;
 import bili.dongsz.howtogo.client.RailTrackStore;
 import bili.dongsz.howtogo.client.RoadStore;
-import bili.dongsz.howtogo.client.RoadWeaverLayer;
 import bili.dongsz.howtogo.client.UiTheme;
 import bili.dongsz.howtogo.client.WorldFiles;
 import bili.dongsz.howtogo.place.PlaceDetails;
@@ -256,13 +254,8 @@ public final class WebMapService {
      * is one consistent layer. Empty layers are omitted.
      */
     private static List<RoadMapSnapshot.ReadOnlyLayer> readOnlyLayers() {
-        List<RoadMapSnapshot.ReadOnlyLayer> layers = new ArrayList<>(4);
-        addReadOnlyLayer(layers, "ROADWEAVER", RoadWeaverLayer.drawnSegments());
+        List<RoadMapSnapshot.ReadOnlyLayer> layers = new ArrayList<>(2);
         addReadOnlyLayer(layers, "CREATE", RailTrackStore.segments());
-        RoadNetwork mtr = MtrTransit.railLayer();
-        if (mtr != null && mtr.segmentCount() > 0) {
-            addReadOnlyLayer(layers, "MTR", mtr.segmentsSnapshot());
-        }
         addReadOnlyLayer(layers, "ADDON", AddonRoadStore.segments());
         return layers;
     }

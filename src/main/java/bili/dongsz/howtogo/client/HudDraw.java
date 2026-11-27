@@ -1134,7 +1134,7 @@ public final class HudDraw {
      * Every surface that draws a route in one colour asks this one method, so the maps and viewers cannot disagree about what a walk or a drive looks like.
      */
     public static int routeColour(TravelMode mode) {
-        return mode == TravelMode.DRIVE ? UiTheme.routeRide() : UiTheme.route();
+        return UiTheme.route();
     }
 
 

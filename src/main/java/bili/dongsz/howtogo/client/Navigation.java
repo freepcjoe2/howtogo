@@ -1110,8 +1110,6 @@ public final class Navigation {
      * would corrupt every ETA. Non-inversion (now < lead) holds row by row and on the fallback.
      */
     private static final CallDistances WALK_DISTANCES = new CallDistances(50, 10);
-    private static final CallDistances DRIVE_ROAD = new CallDistances(100, 20);
-    private static final CallDistances DRIVE_HIGHWAY = new CallDistances(300, 30);
     private static final CallDistances TRANSIT_WATER = new CallDistances(100, 20);
     private static final CallDistances TRANSIT_RAIL = new CallDistances(300, 40);
     private static final CallDistances TRANSIT_ICE = new CallDistances(500, 60);
@@ -1175,11 +1173,7 @@ public final class Navigation {
         return switch (active) {
             case WALK -> switch (roadClass) {
                 case PATH, ICE, ROAD, HIGHWAY -> WALK_DISTANCES;
-                default -> null;
-            };
-            case DRIVE -> switch (roadClass) {
-                case ROAD -> DRIVE_ROAD;
-                case HIGHWAY -> DRIVE_HIGHWAY;
+                case WATER -> TRANSIT_WATER;
                 default -> null;
             };
             case TRANSIT -> switch (roadClass) {
@@ -1292,42 +1286,6 @@ public final class Navigation {
                 // A rail id from the layer, not the saved network: the wrong-way anchor finds nothing, which is
                 // the same answer it gives off-road.
                 underfootSegmentId = segment.id();
-            }
-        }
-
-        // RoadWeaver's roads, read as the same kind of fallback: they are drawn and planned over, so a
-        // player walking one is on a road. Boxed by the widest tolerance rather than walked whole.
-        if (nearest == null && !RoadWeaverLayer.segments().isEmpty()) {
-            double reach = 0;
-            for (RoadClass roadClass : RoadClass.values()) {
-                if (active.speedOn(roadClass) > 0) {
-                    reach = Math.max(reach, RoadConfig.onRoadTolerance(roadClass));
-                }
-            }
-            if (reach > 0) {
-                double[] closest = {Double.MAX_VALUE};
-                RoadClass[] found = {null};
-                int[] foundSegment = {RoadSegment.NO_SEGMENT};
-                RoadWeaverLayer.forEachSegmentInBox(x - reach, z - reach, x + reach, z + reach,
-                        segment -> {
-                            if (active.speedOn(segment.roadClass()) <= 0) {
-                                return;
-                            }
-                            double distance = distanceToRoad(segment, x, z);
-                            if (distance > RoadConfig.onRoadTolerance(segment.roadClass())
-                                    || distance >= closest[0]) {
-                                return;
-                            }
-                            closest[0] = distance;
-                            found[0] = segment.roadClass();
-                            // An id from the layer, not the saved network: the wrong-way anchor looks it up and finds nothing.
-                            foundSegment[0] = segment.id();
-                        });
-                if (found[0] != null) {
-                    nearestDistance = closest[0];
-                    nearest = found[0];
-                    underfootSegmentId = foundSegment[0];
-                }
             }
         }
         // The two distances the notice is judged by, read from one pass so they describe the same instant.
@@ -1742,11 +1700,7 @@ public final class Navigation {
         LocalPlayer player = Minecraft.getInstance().player;
         double x = player != null ? player.getX() : destination.x();
         double z = player != null ? player.getZ() : destination.z();
-        // The plan and the explanation are made on the same network the live route will use, so a preview
-        // cannot be refused for something that network did not contain.
-        boolean wantsMarks = active != TravelMode.TRANSIT
-                || !MtrTransit.everyLineRidesItsOwnTrack(linesInPlay());
-        RoadNetwork network = RailTrackStore.forRouting(active, policy, wantsMarks);
+        RoadNetwork network = RailTrackStore.forRouting(active, policy);
 
         Planned plan = planRoute(network, active, policy, x, z, destination);
         Route planned = plan.route();
@@ -1760,7 +1714,6 @@ public final class Navigation {
             // never previewed as a walk.
             planned = RoadRouter.findRoute(RailTrackStore.forRouting(TravelMode.WALK, policy), x, z,
                     destination.x(), destination.z(), destination.name(), TravelMode.WALK, policy);
-            planned = timedForRequested(planned, active);
             // The line is the walker's now, whatever mode was asked for.
             journey = null;
         }
@@ -1821,30 +1774,22 @@ public final class Navigation {
                                                       double x, double z, Destination destination) {
         if (active == TravelMode.TRANSIT) {
             List<TransitLine> lines = linesInPlay();
-            // Asked once, before the network is built: lines that bring their own track make no use of MTR's
-            // shared layer, so the copy that merges it is not paid for.
-            boolean ownTracksOnly = MtrTransit.everyLineRidesItsOwnTrack(lines);
-            RoadNetwork network = RailTrackStore.forRouting(active, policy, !ownTracksOnly);
-            RoadNetwork plain = ownTracksOnly ? network
-                    : RailTrackStore.forRouting(active, policy, false);
+            RoadNetwork network = RailTrackStore.forRouting(active, policy);
             return RouteAlternatives.transit(
-                    RideRoads.of(network, plain, MtrTransit::marksEnabled, MtrTransit::trackOf),
+                    RideRoads.of(network),
                     lines, x, z, destination.x(), destination.z(), destination.name(), policy);
         }
-        RoadNetwork network = RailTrackStore.forRouting(active, policy, true);
+        RoadNetwork network = RailTrackStore.forRouting(active, policy);
         List<RouteOption> plans = RouteAlternatives.roads(network, x, z, destination.x(),
                 destination.z(), destination.name(), active, policy);
         if (plans.isEmpty() && active != TravelMode.WALK
                 && RoadConfig.fallBackToWalkingWhenSlower()) {
-            // The fallback the single preview makes, for the same reason: a car cannot leave the road far
-            // enough to reach a destination just off it, so plan on foot and time the line as the chosen mode.
             Route walked = RoadRouter.findRoute(RoadRouter.workspaceFor(network), x, z,
                     destination.x(), destination.z(), destination.name(), TravelMode.WALK, policy);
-            Route timed = timedForRequested(walked, active);
-            if (timed.isPresent()) {
+            if (walked.isPresent()) {
                 boolean shortestFirst = policy.metric()
                         == bili.dongsz.howtogo.route.RoutePreference.SHORTEST_DISTANCE;
-                plans = List.of(new RouteOption(timed, null, active, shortestFirst
+                plans = List.of(new RouteOption(walked, null, active, shortestFirst
                         ? bili.dongsz.howtogo.route.RouteStrategy.SHORTEST
                         : bili.dongsz.howtogo.route.RouteStrategy.FASTEST));
             }
@@ -1867,10 +1812,7 @@ public final class Navigation {
         long stamp = System.identityHashCode(handDrawn);
         stamp = stamp * 31 + RoadStore.routingState();
         stamp = stamp * 31 + RailTrackStore.layerVersion();
-        stamp = stamp * 31 + MtrTransit.tracksVersion();
-        stamp = stamp * 31 + MtrMarks.version();
         stamp = stamp * 31 + CreateTrackGraph.version();
-        stamp = stamp * 31 + RoadWeaverLayer.revision();
         stamp = stamp * 31 + AddonRoadStore.revision();
         List<TransitLine> lines = TransitLineStore.get();
         stamp = stamp * 31 + System.identityHashCode(lines);
@@ -1944,11 +1886,7 @@ public final class Navigation {
         // The store, not the config: picker buttons change the policy between two plans.
         RoutePreferences preferences = RoutePreferenceStore.preferences();
         TravelMode active = mode();
-        // A transit plan over lines that each know their own track makes no use of MTR's shared layer,
-        // so it is left out before the network is built -- the copy is what is being avoided.
-        boolean wantsMarks = active != TravelMode.TRANSIT
-                || !MtrTransit.everyLineRidesItsOwnTrack(linesInPlay());
-        RoadNetwork usable = RailTrackStore.forRouting(active, preferences, wantsMarks);
+        RoadNetwork usable = RailTrackStore.forRouting(active, preferences);
         // Public transport first, as a journey of legs: one route in one mode cannot say where the riding
         // begins. The plain route is still the fallback.
         Planned planned = planRoute(usable, active, preferences, x, z, target);
@@ -1975,18 +1913,6 @@ public final class Navigation {
                                     + "the walk is an alternative rather than a replacement",
                             Route.formatDuration(plannedRoute.estimatedSeconds()),
                             Route.formatDuration(onFoot.estimatedSeconds()));
-                } else if (active == TravelMode.DRIVE && !plannedRoute.isPresent()) {
-                    // No road the car may use comes within its connector distance of one end. The walker's line is
-                    // kept and timed for the drive, and nothing is noted as abandoned, because the chosen mode is still
-                    // the one being navigated.
-                    HowToGo.diagnostic("[HowToGo] drive reaches no road at one end ({}); keeping the "
-                                    + "walker's line, timed as the road driven and the rest walked",
-                            RoadRouter.explainFailure(RailTrackStore.forRouting(active, preferences),
-                                    routeOriginX, routeOriginZ, target.x(), target.z(), active,
-                                    preferences));
-                    route = timedForRequested(onFoot, active);
-                    logRoute(preferences);
-                    return;
                 } else {
                     noteFallback(active, plannedRoute, onFoot, preferences);
                     route = onFoot;
@@ -2025,13 +1951,7 @@ public final class Navigation {
      * must never be written back. The editor therefore cannot reach an imported line at all.
      */
     public static List<TransitLine> linesInPlay() {
-        List<TransitLine> imported = MtrTransit.lines();
-        if (imported.isEmpty()) {
-            return TransitLineStore.get();
-        }
-        List<TransitLine> all = new java.util.ArrayList<>(TransitLineStore.get());
-        all.addAll(imported);
-        return all;
+        return TransitLineStore.get();
     }
 
     /**
@@ -2056,16 +1976,8 @@ public final class Navigation {
             // wrong answer, not a worse one. When no line can carry the trip the answer is empty, and the
             // walking comparison may offer the walk.
             List<TransitLine> lines = linesInPlay();
-            // Which roads a ride runs on depends on the line: a line with its own marks switched off needs
-            // the network that never had them, not one that declined to add them. The second copy is made only
-            // when a line wants the difference. Walking legs never want MTR's layer.
-            boolean ownTracksOnly = MtrTransit.everyLineRidesItsOwnTrack(lines);
-            RoadNetwork plain = ownTracksOnly ? network
-                    : RailTrackStore.forRouting(mode, preferences, false);
-            // Planned as a journey and then flattened: the boarding and alighting stations exist only on the
-            // journey, and both callers go through the same two calls.
             Trip trip = TransitPlanner.plan(
-                    RideRoads.of(network, plain, MtrTransit::marksEnabled, MtrTransit::trackOf), lines,
+                    RideRoads.of(network), lines,
                     x, z, target.x(), target.z(), target.name(), preferences);
             if (!trip.isPresent()) {
                 HowToGo.diagnostic("[HowToGo] public transport: no journey over {} line(s)",
@@ -2084,17 +1996,6 @@ public final class Navigation {
      */
     private static boolean losesToWalking(Route planned, Route onFoot) {
         return !planned.isPresent() || planned.estimatedSeconds() > onFoot.estimatedSeconds();
-    }
-
-    /**
-     * The walker's line, timed for the mode the player asked for.
-     * A mode that finds no route is answered with a plan made on foot, since only the walker can leave
-     * the network. For a drive that plan is not a walk: the trip is driven up to the last road and walked
-     * from there, so timing it all at walking pace reported an hour of walking. Walking needs nothing,
-     * and transit deliberately gets nothing.
-     */
-    private static Route timedForRequested(Route planned, TravelMode active) {
-        return active == TravelMode.DRIVE ? planned.timedFor(TravelMode.DRIVE) : planned;
     }
 
     private static void clearFallback() {

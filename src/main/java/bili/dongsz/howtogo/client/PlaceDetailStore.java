@@ -218,7 +218,7 @@ public final class PlaceDetailStore {
             }
             return node == null || node.type() != RoadNode.Type.POI;
         }
-        if (PlaceSources.XAERO.equals(source) || PlaceSources.ROADWEAVER.equals(source)) {
+        if (PlaceSources.XAERO.equals(source)) {
             // Both lists are complete for this dimension, so absence is proof; an unavailable source produced
             // nothing, which is also proof.
             return !present.contains(key);

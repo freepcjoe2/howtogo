@@ -880,14 +880,7 @@ public final class MainScreen extends Screen {
 
         HudDraw.emitNetwork(sink, RoadStore.get(), pathM00(), 0, pathM02(), 0, pathM11(),
                 pathM12(), 2.4, stroke, minX, minY, maxX, maxY, MainScreen::roadHalfWidth);
-        // Whole road chains rather than one piece at a time: a machine-read road stroked piece
-        HudDraw.emitNetworkInBox(sink, RoadWeaverLayer.drawnNetwork(), pathM00(), 0, pathM02(), 0,
-                pathM11(), pathM12(), 2.4, stroke, minX, minY, maxX, maxY,
-                worldLeft, worldTop, worldRight, worldBottom, MainScreen::roadHalfWidth);
         HudDraw.emitNetwork(sink, RailTrackStore.network(), pathM00(), 0, pathM02(), 0,
-                pathM11(), pathM12(), 2.4, stroke, minX, minY, maxX, maxY,
-                MainScreen::roadHalfWidth);
-        HudDraw.emitNetwork(sink, MtrTransit.railLayer(), pathM00(), 0, pathM02(), 0,
                 pathM11(), pathM12(), 2.4, stroke, minX, minY, maxX, maxY,
                 MainScreen::roadHalfWidth);
         // Addon layers are roads of classes this mod knows; the viewer shows what the world map
@@ -1116,7 +1109,7 @@ public final class MainScreen extends Screen {
         y += LINE_HEIGHT;
         graphics.drawString(font, Component.translatable("screen.howtogo.main.stats",
                         RoadStore.get().segmentCount(),
-                        RoadWeaverLayer.segments().size(),
+                        RailTrackStore.segments().size(),
                         Destinations.places().size()).getString(),
                 panelX + PAD, y, mutedInk, false);
 

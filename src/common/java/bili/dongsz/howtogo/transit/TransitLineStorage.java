@@ -163,7 +163,7 @@ public final class TransitLineStorage {
                 // Falls through to the default below.
             }
         }
-        return RoadClass.ROAD;
+        return RoadClass.RAIL;
     }
 
 

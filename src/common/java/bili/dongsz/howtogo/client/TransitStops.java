@@ -23,8 +23,6 @@ public final class TransitStops {
         for (RailTrackStore.Station station : RailTrackStore.stations()) {
             stops.add(LineStop.ofStation(station.name(), station.x(), station.z()));
         }
-        // MTR stations last, so the player's editable place for the same block wins.
-        stops.addAll(MtrTransit.stops());
         return LineStop.distinct(stops);
     }
 }

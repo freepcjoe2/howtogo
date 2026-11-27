@@ -58,7 +58,6 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
     private static final int COLOR_SNAP_SEGMENT = 0xFFFF9A2E;
     private static final int COLOR_SNAP_ANGLE = 0xFFB06BFF;
     private static final int COLOR_SNAP_RAIL = HudDraw.COLOR_PLACE;
-    private static final int COLOR_SNAP_ROADWEAVER = 0xFF9CF06A;
     private static final int COLOR_SNAP_FREE = 0x80FFFFFF;
     private static final int COLOR_RUBBER_BAND = 0xCCFF4DE0;
 
@@ -722,7 +721,6 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
                 case SEGMENT -> COLOR_SNAP_SEGMENT;
                 case ANGLE -> COLOR_SNAP_ANGLE;
                 case RAIL -> COLOR_SNAP_RAIL;
-                case ROADWEAVER -> COLOR_SNAP_ROADWEAVER;
                 case FREE -> COLOR_SNAP_FREE;
             };
             double sx = localX(snap.x(), anchorX, fracX, p10);
@@ -1248,8 +1246,6 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
                 viewRight, viewBottom);
         addRoadInk(ink, AddonRoadStore.segments(), scale, projection, places, reachBlocks, margin,
                 viewRight, viewBottom);
-        addRoadInk(ink, RoadWeaverLayer.drawnSegments(), scale, projection, places, reachBlocks, margin,
-                viewRight, viewBottom);
         return ink;
     }
 
@@ -1723,11 +1719,10 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
             TransitLine line = lines.get(index);
             HowToGo.diagnostic("[HowToGo] line '{}' ({}) draws a straight step of {} blocks, from "
                             + "({}, {}) to ({}, {}), in a stretch of {} point(s) of {} in all; {} "
-                            + "stop(s), {}",
+                            + "stop(s)",
                     line.id(), line.kind(), Math.round(longest),
                     Math.round(from[0]), Math.round(from[1]), Math.round(to[0]), Math.round(to[1]),
-                    points, shape.runs().size(), line.stopCount(),
-                    MtrTransit.isImported(line) ? "read out of MTR" : "the player's own");
+                    points, shape.runs().size(), line.stopCount());
         }
         if (offenders > 0) {
             HowToGo.diagnostic("[HowToGo] {} of {} line(s) draw a step longer than {} blocks",
@@ -1737,42 +1732,24 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
 
     /**
      * What makes a line's shape its own: line, kind, stops, roads, and track.
-     *
-     * A windowed reading adds track a piece at a time without changing the stops, so a key built from stops alone would say "same line" while the track fills in, and a shape from the first window would be drawn for the rest of the session. The track's own reading -- segment count and revision -- is therefore part of the key.
-     * The roads are in it for the same reason: a player's line is planned over the saved roads, so a street shut (or a one-way or storey changed) under it changes where the line may run. The hand-drawn network's own state is passed in by the caller, which reads it once for the whole pass.
      */
     private static String shapeKey(TransitLine line, long roadState) {
         StringBuilder key = new StringBuilder();
         key.append(line.id()).append(line.kind().name());
-        // Whether the line rides its own marks is part of the shape: turning imported rails off must redraw
-        // the line along the roads it is now ridden over.
-        key.append(MtrTransit.marksEnabled(line) ? "+marks" : "-marks");
         for (LineStop stop : line.stops()) {
             key.append('|').append(stop.x()).append(',').append(stop.z());
         }
         key.append("//").append(roadState);
-        bili.dongsz.howtogo.road.RoadNetwork track = MtrTransit.trackOf(line);
-        key.append("*/").append(track == null
-                ? "none"
-                : track.segmentCount() + ":" + track.revision());
         return key.toString();
     }
 
     /**
-     * One line's path: its own track where it has one, a planned route over the roads where it does not.
-     * An MTR line is drawn along its track whether or not its marks are on -- the switch decides only whether that track joins the road network as rail or water roads, not where the line is drawn. Planning it over roads instead is what made a switched-off line collapse into straight hops and look lost. An imported line whose track is unknown is drawn as nothing: its stations are marked, and a hop would claim ground it may not cross. It reappears when a window brings its rails. A player's line has no track, so its planned route is drawn; an unplannable pair is a gap rather than a hop, the same rule as an imported line. Hops used to produce a web of straight lines across the map, each claiming ground the line does not run over. Every stop is still marked.
+     * One line's path: a planned route over the roads between consecutive stops.
      */
     private static LineShape planLine(TransitLine line,
                                       java.util.Map<String,
                                                    bili.dongsz.howtogo.route.RoadRouter.Workspace>
                                                    workspaces) {
-        List<List<double[]>> runs = TrackRuns.of(MtrTransit.trackOf(line));
-        if (!runs.isEmpty()) {
-            return LineShape.of(runs);
-        }
-        if (MtrTransit.isImported(line)) {
-            return LineShape.EMPTY;
-        }
         List<List<double[]>> stretches = new java.util.ArrayList<>();
         RoadClass kind = line.kind();
         bili.dongsz.howtogo.route.TravelMode mode =
@@ -1780,12 +1757,11 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
         bili.dongsz.howtogo.route.RoutePreferences policy =
                 bili.dongsz.howtogo.route.LinePlanner.ridePreferences(kind,
                         bili.dongsz.howtogo.store.RoutePreferenceStore.preferences());
-        boolean marks = MtrTransit.marksEnabled(line);
-        String workspaceKey = kind.name() + (marks ? "+marks" : "");
+        String workspaceKey = kind.name();
         bili.dongsz.howtogo.route.RoadRouter.Workspace workspace = workspaces.get(workspaceKey);
         if (workspace == null) {
             workspace = new bili.dongsz.howtogo.route.RoadRouter.Workspace(
-                    RailTrackStore.forRouting(mode, policy, marks));
+                    RailTrackStore.forRouting(mode, policy));
             workspaces.put(workspaceKey, workspace);
         }
         // Where each stop really stands on the line, as the planner places it: a pair the journey can ride
@@ -2163,57 +2139,10 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
         }
     }
 
-    /**
-     * MTR's marks: the track each line read out of MTR runs along, as polylines thinned to the zoom.
-     * Not one map element per rail: a whole railway is tens of thousands of elements, each a quad per sampled vertex and most a fraction of a pixel, a cost that grows with the railway while the screen does not. Here they are drawn from the very polylines the lines are drawn from -- a line's marks are its own track -- so drawing is thinned, culled by each stretch's box, and paid once per line. The line's own switch decides whether its track is here; the class switch and zoom decide whether it is drawn. Marks are rail for a train and water for a boat, asked of the line's kind rather than one class for all.
-     */
     private void drawMarks(PoseStack pose, VertexConsumer vc, int margin, int viewRight, int viewBottom,
                            double scale, Projection projection) {
-        // A line whose marks are off is not drawn here; one whose kind has no class is not a line this mod
-        // has (see buildLines). marksEnabled is the one place the answer lives.
-        List<TransitLine> lines = Navigation.linesInPlay();
-        if (lines.isEmpty()) {
-            return;
-        }
-        shapeLines(lines);
-
-        double pixelsPerBlock = Math.max(Math.abs(projection.scale() * projection.m00()),
-                Math.abs(projection.scale() * projection.m11()));
-        double leftEdge = projection.worldX(-margin);
-        double rightEdge = projection.worldX(viewRight);
-        double topEdge = projection.worldZ(-margin);
-        double bottomEdge = projection.worldZ(viewBottom);
-        double minWorldX = Math.min(leftEdge, rightEdge);
-        double maxWorldX = Math.max(leftEdge, rightEdge);
-        double minWorldZ = Math.min(topEdge, bottomEdge);
-        double maxWorldZ = Math.max(topEdge, bottomEdge);
-
-        pose.pushPose();
-        screenSpace(pose);
-        PoseStack.Pose screenPose = pose.last();
-
-        long startedAt = System.nanoTime();
-        int sourcePoints = 0;
-        int stroked = 0;
-        int[] culled = {0};
-        for (int index = 0; index < lines.size(); index++) {
-            TransitLine line = lines.get(index);
-            if (!MtrTransit.isImported(line) || !MtrTransit.marksEnabled(line)) {
-                continue;
-            }
-            RoadClass kind = line.kind();
-            if (kind == null || !MapFilter.shows(kind, scale)) {
-                continue;
-            }
-            for (PathRuns.Run run : shapeAt(index).runs()) {
-                sourcePoints += run.size();
-            }
-            stroked += drawRuns(screenPose, vc, shapeAt(index).runsAt(pixelsPerBlock), projection,
-                    margin, viewRight, viewBottom, minWorldX, minWorldZ, maxWorldX, maxWorldZ,
-                    strokeHalfWidthPx(kind, scale), RoadConfig.roadColor(kind), culled);
-        }
-        pose.popPose();
-        MapPassReport.marks(System.nanoTime() - startedAt, stroked, sourcePoints, culled[0]);
+        // MTR track marks layer was removed; report an empty pass without altering PoseStack.
+        MapPassReport.marks(0, 0, 0, 0);
     }
 
     /**
@@ -2296,17 +2225,12 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
             return;
         }
         reportedLineCount = lines.size();
-        int imported = 0;
         int stops = 0;
         for (TransitLine line : lines) {
-            if (MtrTransit.isImported(line)) {
-                imported++;
-            }
             stops += line.stopCount();
         }
-        HowToGo.diagnostic("[HowToGo] drawing {} transit line(s), {} of them read out of MTR, "
-                + "{} stops between them; {} line(s) and {} station(s) remembered", lines.size(),
-                imported, stops, MtrTransit.rememberedLines(), MtrTransit.rememberedStations());
+        HowToGo.diagnostic("[HowToGo] drawing {} transit line(s), {} stops between them",
+                lines.size(), stops);
     }
 
     private static boolean inAnInterchange(

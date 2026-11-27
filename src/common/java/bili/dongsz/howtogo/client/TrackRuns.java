@@ -24,12 +24,9 @@ public final class TrackRuns {
      * How close the end of one piece and the start of the next must be to be the same place, in blocks. The scale the marks themselves are joined at (MtrLineTracks JOIN_DISTANCE), the same number rather than a copy.
      * Applied at the seam between two pieces of one stretch and nowhere else: interior vertices are written as they are, since a threshold applied throughout quietly halved the resolution of every curve.
      */
-    private static final double SEAM_SLACK = MtrLineTracks.JOIN_DISTANCE;
-
-    /**
-     * How far apart the nearest ends of two pieces of one walk may be and still be one place, in blocks. Twice SEAM_SLACK, because two pieces meet through a marks-made node and each end may be that far from it; joining at this distance keeps every join the marks made and refuses only the ones they did not.
-     */
-    private static final double PIECE_JOIN = 2.0 * MtrLineTracks.JOIN_DISTANCE;
+    private static final double JOIN_DISTANCE = 1.5;
+    private static final double SEAM_SLACK = JOIN_DISTANCE;
+    private static final double PIECE_JOIN = 2.0 * JOIN_DISTANCE;
 
     private TrackRuns() {
     }

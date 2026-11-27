@@ -2,9 +2,7 @@ package bili.dongsz.howtogo.api;
 
 import bili.dongsz.howtogo.HowToGo;
 import bili.dongsz.howtogo.client.CreateStationSource;
-import bili.dongsz.howtogo.client.MtrStationSource;
 import bili.dongsz.howtogo.client.PoiDestinationSource;
-import bili.dongsz.howtogo.client.RoadWeaverStructureSource;
 import bili.dongsz.howtogo.client.XaeroWaypointSource;
 import bili.dongsz.howtogo.route.DestinationSource;
 
@@ -16,18 +14,15 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
- * Registry of every destination source the picker knows about: the five built-ins plus addons.
+ * Registry of every destination source the picker knows about: built-in sources plus addons.
  * Ordered by priority, then registration order; ids are unique and a duplicate is refused. Registration is safe from any thread.
  */
 public final class DestinationSources {
 
-    /** The five built-in sources, in their long-standing order. */
     private static final List<DestinationSource> BUILT_IN = List.of(
             new PoiDestinationSource(),
             new CreateStationSource(),
-            new MtrStationSource(),
-            new XaeroWaypointSource(),
-            new RoadWeaverStructureSource());
+            new XaeroWaypointSource());
 
     private static final List<DestinationSource> REGISTERED = new CopyOnWriteArrayList<>();
 

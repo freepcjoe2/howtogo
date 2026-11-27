@@ -92,9 +92,9 @@ public final class RoadSyncConfig {
                 .defineInRange("startup_delay_seconds", 60, 0, 3600);
 
         WEB_EXPORT_DIMENSIONS = builder
-                .comment("Dimensions to export. Leave empty ([]) to export every loaded server dimension.")
+                .comment("Dimensions to export. Empty ([]) exports every loaded server dimension automatically (including TerraFirmaCraft/Beneath/Ad Astra).")
                 .defineListAllowEmpty(List.of("dimensions"),
-                        () -> List.of("minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"),
+                        List::of,
                         element -> element instanceof String s && !s.isBlank());
 
         WEB_EXPORT_LANDSCAPE = builder

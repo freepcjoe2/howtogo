@@ -140,8 +140,7 @@ public final class XaeroMinimapRouteRenderer
             return false;
         }
         return switch (element.kind()) {
-            case ROADS, RAILS, MTR_LAYER -> drawNetwork(element.network(), graphics);
-            case ROADWEAVER -> drawNetworkInBox(element, graphics);
+            case ROADS, RAILS -> drawNetwork(element.network(), graphics);
             case TRANSIT_LINES -> drawLineStroke(element, graphics);
             case ROUTE_DONE, ROUTE_AHEAD -> drawRoute(element, graphics);
             case DESTINATION -> drawMarker(DESTINATION_RADIUS_PX, element.argb(), graphics);
@@ -289,8 +288,7 @@ public final class XaeroMinimapRouteRenderer
     /** Whether an element kind draws a layer anchored at the frame anchor. */
     private static boolean isLayer(XaeroMinimapRouteElement.Kind kind) {
         return switch (kind) {
-            case ROADS, RAILS, MTR_LAYER, ROADWEAVER, TRANSIT_LINES,
-                    ROUTE_DONE, ROUTE_AHEAD -> true;
+            case ROADS, RAILS, TRANSIT_LINES, ROUTE_DONE, ROUTE_AHEAD -> true;
             default -> false;
         };
     }

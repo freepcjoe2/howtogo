@@ -22,13 +22,7 @@ public final class RoadSnapper {
          * On an automatically detected rail, as a position only. Its own kind because a rail may only be
          * landed on, not split or joined like a hand-drawn segment.
          */
-        RAIL,
-
-        /**
-         * On a RoadWeaver road or structure, as a position only: the geometry belongs to RoadWeaver, so
-         * nothing here may split, join or move it.
-         */
-        ROADWEAVER
+        RAIL
     }
 
     /** Catch radius in screen pixels for snapping onto an existing node; Alt bypasses snapping. */

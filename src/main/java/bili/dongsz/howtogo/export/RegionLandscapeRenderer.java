@@ -103,11 +103,16 @@ public final class RegionLandscapeRenderer {
         if (block == null) {
             return BlockSurface.AIR;
         }
+        boolean isTfcWater = blockId.startsWith("tfc:fluid/") && blockId.contains("water");
+        boolean isWater = isTfcWater || "minecraft:water".equals(blockId) || blockId.endsWith(":water");
         MapColor mapColor = block.defaultMapColor();
         if (mapColor == null || mapColor == MapColor.NONE || mapColor.id == 0) {
+            if (isTfcWater) {
+                return new BlockSurface(MapColor.WATER.col & 0xFFFFFF, false, true);
+            }
             return BlockSurface.AIR;
         }
-        boolean isWater = mapColor == MapColor.WATER || "minecraft:water".equals(blockId);
+        isWater = isWater || mapColor == MapColor.WATER;
         return new BlockSurface(mapColor.col & 0xFFFFFF, false, isWater);
     }
 

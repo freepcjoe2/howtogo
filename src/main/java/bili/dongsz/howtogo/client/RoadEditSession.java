@@ -306,19 +306,6 @@ public final class RoadEditSession {
         RoadSnapper.Result snap = RoadSnapper.snap(RoadStore.get(), rawWorldX, rawWorldZ,
                 editor().chainNodeId());
         if (snap.kind() == RoadSnapper.Kind.FREE) {
-            // Nothing hand-drawn is close enough. The other geometry is offered next as positions only -- none of it may be split or joined, because it belongs to another mod. RoadWeaver's structures first, then its roads, then a rail.
-            RoadSnapper.Result structure = roadWeaverStructureSnap(rawWorldX, rawWorldZ);
-            if (structure != null) {
-                snap = structure;
-            }
-        }
-        if (snap.kind() == RoadSnapper.Kind.FREE) {
-            RoadSnapper.Result road = roadWeaverRoadSnap(rawWorldX, rawWorldZ);
-            if (road != null) {
-                snap = road;
-            }
-        }
-        if (snap.kind() == RoadSnapper.Kind.FREE) {
             // Create's tracks are offered to the snap as well, but only as a position: a rail cannot be split or joined, because it is a reading of the world rather than something the editor owns.
             RoadSnapper.Result rail = railPositionSnap(rawWorldX, rawWorldZ);
             if (rail != null) {
@@ -326,59 +313,6 @@ public final class RoadEditSession {
             }
         }
         lastSnap = snap;
-    }
-
-    /**
-     * The nearest structure RoadWeaver connected, as a position-only snap, or null. Only structures within the cursor's catch radius are asked about: the layer can hold a whole region's worth.
-     */
-    private static RoadSnapper.Result roadWeaverStructureSnap(double worldX, double worldZ) {
-        double reach = RoadSnapper.worldRadius(RoadSnapper.NODE_SNAP_PX);
-        if (reach <= 0 || RoadWeaverLayer.structures().isEmpty()) {
-            return null;
-        }
-        java.util.List<double[]> points = new java.util.ArrayList<>();
-        for (RoadWeaverLayer.Structure structure : RoadWeaverLayer.structures()) {
-            if (Math.abs(structure.x() - worldX) > reach || Math.abs(structure.z() - worldZ) > reach) {
-                continue;
-            }
-            points.add(new double[]{structure.x(), structure.z()});
-        }
-        RoadSnapper.Result snapped = RoadSnapper.snapToPoints(points, worldX, worldZ,
-                RoadSnapper.NODE_SNAP_PX, RoadSnapper.Kind.ROADWEAVER);
-        if (snapped != null) {
-            for (RoadWeaverLayer.Structure structure : RoadWeaverLayer.structures()) {
-                if (structure.x() == (int) Math.round(snapped.x())
-                        && structure.z() == (int) Math.round(snapped.z())) {
-                    snappedHeight = structure.y();
-                    snappedHeightKnown = true;
-                    break;
-                }
-            }
-        }
-        return snapped;
-    }
-
-    /**
-     * The nearest point on one of RoadWeaver's roads, as a position-only snap, or null. Uses the layer's own network and index, so a node and a point along a road are found by the same rules; only the result kind differs.
-     */
-    private static RoadSnapper.Result roadWeaverRoadSnap(double worldX, double worldZ) {
-        if (RoadWeaverLayer.segments().isEmpty()) {
-            return null;
-        }
-        RoadNetwork layer = RoadWeaverLayer.network();
-        RoadSnapper.Result hit = RoadSnapper.snap(layer, worldX, worldZ, RoadSegment.NO_NODE);
-        if (hit.kind() != RoadSnapper.Kind.NODE && hit.kind() != RoadSnapper.Kind.SEGMENT) {
-            return null;
-        }
-        RoadNode node = hit.kind() == RoadSnapper.Kind.NODE ? layer.node(hit.nodeId()) : null;
-        RoadSegment segment = node != null ? null : layer.segment(hit.segmentId());
-        int height = node != null ? node.y() : segment != null ? segment.y()
-                : (int) Math.round(Minecraft.getInstance().player == null ? 64
-                : Minecraft.getInstance().player.getY());
-        snappedHeight = height;
-        snappedHeightKnown = true;
-        return new RoadSnapper.Result(hit.x(), hit.z(), RoadSnapper.Kind.ROADWEAVER,
-                RoadSegment.NO_NODE, RoadSegment.NO_SEGMENT, -1);
     }
 
     /**
@@ -917,9 +851,7 @@ public final class RoadEditSession {
         forgetToggleUndo();
         RoadEditor ed = editor();
         RoadSnapper.Result snap = lastSnap;
-        // A point snapped onto RoadWeaver's geometry is placed at that geometry's height, not at the player's feet; everything else is placed at the player's height, which is what a click on open ground has always meant.
-        int y = snap.kind() == RoadSnapper.Kind.ROADWEAVER && snappedHeightKnown
-                ? snappedHeight : groundHeight();
+        int y = groundHeight();
 
         if (snap.kind() == RoadSnapper.Kind.SEGMENT && snap.segmentId() != RoadSegment.NO_SEGMENT) {
             // Dropping onto an existing road splits it and joins there.

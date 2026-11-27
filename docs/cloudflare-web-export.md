@@ -30,8 +30,8 @@ Start the server once to generate `[web_export]` in `config/howtogo-common.toml`
   # Delay after server startup before the first run (seconds)
   startup_delay_seconds = 60
 
-  # Dimensions to export ([] = all loaded dimensions)
-  dimensions = ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"]
+  # Dimensions to export ([] = all loaded dimensions, e.g. overworld, beneath:the_beneath, ad_astra:*)
+  dimensions = []
 
   # Render and upload 512x512 landscape PNG tiles from .mca region files
   export_landscape = true
@@ -84,6 +84,7 @@ All requests use `PUT` with TLS (`https://`) and these headers:
    - `rx`, `rz`: Minecraft Anvil region coordinates. Pixel `(px, pz)` (`0..511`) inside tile `(rx, rz)` corresponds to world block `(rx * 512 + px, rz * 512 + pz)`.
    - Ungenerated chunks within a region are transparent (`alpha = 0`).
    - Nether-like ceiling dimensions (`hasCeiling = true`) automatically scan beneath the `y = 127` bedrock roof.
+   - Recognizes both `minecraft:water` and modded/TerraFirmaCraft water fluids (`tfc:fluid/salt_water`, `spring_water`, `river_water`) with bathymetric shading.
 
 2. **Road Network** (`application/json; charset=utf-8`):
    ```http

@@ -2,9 +2,6 @@ package bili.dongsz.howtogo.api;
 
 import bili.dongsz.howtogo.client.AddonRoadStore;
 import bili.dongsz.howtogo.client.CreateStationSource;
-import bili.dongsz.howtogo.client.Destinations;
-import bili.dongsz.howtogo.client.MtrStationSource;
-import bili.dongsz.howtogo.client.MtrTransit;
 import bili.dongsz.howtogo.client.PoiDestinationSource;
 import bili.dongsz.howtogo.client.RailTrackStore;
 import bili.dongsz.howtogo.client.RoadStore;
@@ -82,11 +79,6 @@ public final class WorldDataApi {
             result.add(new StationRef(CreateStationSource.nameOf(station), station.x(), station.y(),
                     station.z(), CreateStationSource.ID));
         }
-        for (MtrTransit.Station station : MtrTransit.stations()) {
-            result.add(new StationRef(
-                    Destinations.stationName(station.name(), station.x(), station.z()),
-                    station.x(), station.y(), station.z(), MtrStationSource.ID));
-        }
         return result;
     }
 
@@ -110,22 +102,15 @@ public final class WorldDataApi {
     public static List<RailLayerRef> railLayers() {
         return List.of(
                 new RailLayerRef(LAYER_CREATE, "hud.howtogo.raillayer.create",
-                        RailTrackStore.segments().size(), false),
-                new RailLayerRef(LAYER_MTR, "hud.howtogo.raillayer.mtr",
-                        MtrTransit.railLayer().segmentCount(), false));
+                        RailTrackStore.segments().size(), false));
     }
 
     /**
      * The segments of one machine-read rail layer, as a copy of the list.
-     * The list is this call's own; the segments are not -- they are the layer's current geometry and belong to the mod that read them. A caller draws them and nothing else, since writing would corrupt the layer for every view; the layers are reported not editable.
-     * A caller should ask again each pass rather than caching: Create's graph and MTR's marks rebuild on their own schedule. layerId is one of LAYER_CREATE or LAYER_MTR; anything else is empty.
      */
     public static List<RoadSegment> railLayerSegments(String layerId) {
         if (LAYER_CREATE.equals(layerId)) {
             return new ArrayList<>(RailTrackStore.segments());
-        }
-        if (LAYER_MTR.equals(layerId)) {
-            return MtrTransit.railLayer().segmentsSnapshot();
         }
         return List.of();
     }

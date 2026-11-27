@@ -429,7 +429,8 @@ public final class DestinationScreen extends Screen {
      */
     private void measureControls() {
         int captionWidth = font.width(modeCaption()) + gap;
-        modeButtonWidth = Math.max(36, (rowW - captionWidth - gap * 2) / 3);
+        int modeCount = TravelMode.values().length;
+        modeButtonWidth = Math.max(36, (rowW - captionWidth - gap * (modeCount - 1)) / modeCount);
         modeButtonsX = rowX + captionWidth;
 
         int preferenceCaption = Math.max(font.width(metricCaption()), font.width(majorRoadsCaption()))
@@ -1813,16 +1814,6 @@ public final class DestinationScreen extends Screen {
         // quad sequence stays ahead of the name pass below, which is what keeps the emit order legal.
         HudDraw.emitNetwork(last, RailTrackStore.network(), m00, 0, m02, 0, m11, m12,
                 0.7, roadAlpha, minX, minY, maxX, maxY);
-        HudDraw.emitNetwork(last, MtrTransit.railLayer(), m00, 0, m02, 0, m11, m12,
-                0.7, roadAlpha, minX, minY, maxX, maxY);
-
-        // The roads read out of RoadWeaver, drawn with the roads: a route to one of its villages is
-        // planned partly over them, and a preview that omitted them would show a line across ground
-        // it cannot explain. Drawn chain by chain so a long road is one continuous stroke, and boxed
-        // by the view rectangle -- the layer can hold a whole region's worth.
-        HudDraw.emitNetworkInBox(last, RoadWeaverLayer.drawnNetwork(), m00, 0, m02, 0, m11, m12,
-                0.7, roadAlpha, minX, minY, maxX, maxY,
-                mapCenterX - reach, mapCenterZ - reach, mapCenterX + reach, mapCenterZ + reach);
 
         // Public transport lines, above the ground and below the route; drawn through the stops since
         // this map has no track. Half a footpath's width, floored, and hidden by the player's switch.

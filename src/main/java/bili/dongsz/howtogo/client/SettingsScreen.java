@@ -193,7 +193,6 @@ final class SettingsScreen extends Screen {
                 Row.choice("howtogo.configuration.default_travel_mode",
                         "screen.howtogo.settings.default_travel_mode.desc",
                         List.of(travelModeLabel(TravelMode.WALK),
-                                travelModeLabel(TravelMode.DRIVE),
                                 travelModeLabel(TravelMode.TRANSIT)),
                         () -> travelModes.indexOf(RoadConfig.defaultTravelMode() == null
                                 ? TravelMode.WALK : RoadConfig.defaultTravelMode()),
@@ -229,28 +228,11 @@ final class SettingsScreen extends Screen {
                         RoutePreferenceStore::straightAnnouncements,
                         RoutePreferenceStore::setStraightAnnouncements, true));
 
-        // MTR's whole-map reader is consulted only while MTR data is read; the row stays visible and greyed,
-        // since the switch above explains it.
-        BooleanSupplier mtrMode = RoadConfig::mtrTransit;
-        Component needsMtr = label("screen.howtogo.settings.needs_mtr");
         group("screen.howtogo.settings.group.sources",
                 Row.toggle("howtogo.configuration.create_train_tracks",
                         "screen.howtogo.settings.create_train_tracks.desc",
                         RoadConfig::createTrainTracks,
-                        RoadConfig::setCreateTrainTracks, true),
-                Row.toggle("howtogo.configuration.mtr_transit",
-                        "screen.howtogo.settings.mtr_transit.desc",
-                        RoadConfig::mtrTransit,
-                        RoadConfig::setMtrTransit, true),
-                Row.toggle("howtogo.configuration.mtr_full_map",
-                        "screen.howtogo.settings.mtr_full_map.desc",
-                        RoadConfig::mtrFullMap,
-                        RoadConfig::setMtrFullMap, true)
-                        .onlyWhen(mtrMode, needsMtr),
-                Row.toggle("howtogo.configuration.roadweaver_roads",
-                        "screen.howtogo.settings.roadweaver_roads.desc",
-                        RoadConfig::roadWeaverRoads,
-                        RoadConfig::setRoadWeaverRoads, true));
+                        RoadConfig::setCreateTrainTracks, true));
 
         group("screen.howtogo.settings.group.webmap",
                 Row.toggle("howtogo.configuration.webmap_auto_start",
@@ -277,7 +259,6 @@ final class SettingsScreen extends Screen {
     private static Component travelModeLabel(TravelMode mode) {
         return switch (mode) {
             case WALK -> label("hud.howtogo.mode.walk");
-            case DRIVE -> label("hud.howtogo.mode.drive");
             case TRANSIT -> label("hud.howtogo.mode.transit");
         };
     }

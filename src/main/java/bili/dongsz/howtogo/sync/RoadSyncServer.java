@@ -419,6 +419,14 @@ public final class RoadSyncServer {
         stems.put("minecraft_overworld", "minecraft:overworld");
         stems.put("minecraft_the_nether", "minecraft:the_nether");
         stems.put("minecraft_the_end", "minecraft:the_end");
+        // TerraFirmaGreg dimensions whose namespaces or paths contain underscores
+        stems.put("beneath_the_beneath", "beneath:the_beneath");
+        stems.put("ad_astra_moon", "ad_astra:moon");
+        stems.put("ad_astra_mars", "ad_astra:mars");
+        stems.put("ad_astra_venus", "ad_astra:venus");
+        stems.put("ad_astra_mercury", "ad_astra:mercury");
+        stems.put("ad_astra_glacio", "ad_astra:glacio");
+        stems.put("ad_astra_earth_orbit", "ad_astra:earth_orbit");
         if (activeServer != null) {
             for (ServerLevel level : activeServer.getAllLevels()) {
                 String dim = level.dimension().location().toString();

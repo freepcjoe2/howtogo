@@ -20,14 +20,8 @@ public enum TravelMode {
             RoadClass.HIGHWAY, 5.612,
             RoadClass.ROAD, 5.612,
             RoadClass.PATH, 4.0,
+            RoadClass.WATER, 8.0,
             RoadClass.ICE, 4.317)),
-    /**
-     * By vehicle: proper roads only; the connector distance is the widest half-road it may use, so a car may start anywhere on the carriageway but does not cross the field beside it, and a trip whose end would leave the road that far is refused rather than drawn.
-     * A highway is faster than a road in the table: sharing one pace made "fastest time" mean "shortest distance" for every driver, so a longer but quicker highway detour never won. "Shortest distance" still follows the shorter line.
-     */
-    DRIVE("drive", 12.0, Map.of(
-            RoadClass.HIGHWAY, 12.0,
-            RoadClass.ROAD, 9.0)),
     /**
      * Public transport: the rail, water and ice lines (ice is how a boat travels fast).
      * This table is only the riding half: walking to and from a station is planned in WALK over the same network and joined at stations (TransitPlanner). Nothing walkable is in the transit table, or a route could be satisfied by walking the whole way and still be labelled transit.
@@ -95,22 +89,11 @@ public enum TravelMode {
     public double maxConnectorDistance() {
         return switch (this) {
             case WALK -> WALK_CONNECTOR_REACH;
-            // A car may not leave its road: the only distance it gets is the road's own half-width, so standing anywhere on the carriageway still starts a drive.
-            case DRIVE -> widestHalfWidth();
-            // A ride may not leave its line either; it gets the platform's own reach, since a platform is
+            // A ride may not leave its line; it gets the platform's own reach, since a platform is
             // the vehicle's stopping point rather than the station's place. A stop marked further off its
             // line than this is placed on the line by the planner and walked to; see RoadRouter.platformReach.
             case TRANSIT -> RoadRouter.platformReach();
         };
-    }
-
-    /** Half the width of the widest road this mode may use, in blocks. */
-    private double widestHalfWidth() {
-        double widest = 0;
-        for (RoadClass roadClass : speeds.keySet()) {
-            widest = Math.max(widest, roadClass.width());
-        }
-        return widest / 2.0;
     }
 
     /**

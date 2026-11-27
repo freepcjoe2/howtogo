@@ -109,19 +109,7 @@ public final class RoadElementProvider extends ElementRenderProvider<RoadElement
             buffer.add(RoadElement.of(segment));
         }
 
-        // RoadWeaver's roads, drawn with the roads for the same reason. Read once per pass; the list is
-        // replaced whole when the layer is re-read.
-        for (RoadSegment segment : RoadWeaverLayer.drawnSegments()) {
-            if (haveView && outsideView(segment, minWorldX, minWorldZ, maxWorldX, maxWorldZ)) {
-                continue;
-            }
-            buffer.add(RoadElement.of(segment));
-        }
-
-        // MTR's marks, in their own pass before overlays.
-        // One element per rail made the map slow: whole railways are tens of thousands of near-pixel elements.
-        // RoadElementRenderer draws them from the lines' own polylines, thinned and culled per stretch.
-        // Own pass because roads are under them and the route and lines are over.
+        // Overlays.
         MapPassReport.elements(roads, rails);
         if (haveView) {
             RoadElement.MARKS.setOverlayAnchor(MapViewState.cameraX(), MapViewState.cameraZ());

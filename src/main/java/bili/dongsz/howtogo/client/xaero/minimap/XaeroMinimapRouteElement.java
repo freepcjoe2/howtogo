@@ -55,14 +55,6 @@ public final class XaeroMinimapRouteElement {
         /** Create's tracks, drawn in with the roads as the navigation panel does. */
         RAILS,
 
-        /** MTR's track, from the lines whose marks are on. */
-        MTR_LAYER,
-
-        /**
-         * Roads read out of RoadWeaver. A separate element because this layer needs a world-space cull box: it holds a whole region's roads and projecting all of them just to clip them would be the frame cost.
-         */
-        ROADWEAVER,
-
         /**
          * The public transport lines, one element per stretch, each in its line's own colour. Between roads and route on purpose: a line is part of the map, not the trip, so the route stays on top.
          */

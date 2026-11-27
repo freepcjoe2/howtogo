@@ -1,12 +1,10 @@
 package bili.dongsz.howtogo.client.xaero.minimap;
 
 import bili.dongsz.howtogo.client.HudDraw;
-import bili.dongsz.howtogo.client.MtrTransit;
 import bili.dongsz.howtogo.client.Navigation;
 import bili.dongsz.howtogo.client.RailTrackStore;
 import bili.dongsz.howtogo.client.RoadRenderContext;
 import bili.dongsz.howtogo.client.RoadStore;
-import bili.dongsz.howtogo.client.RoadWeaverLayer;
 import bili.dongsz.howtogo.client.UiTheme;
 import bili.dongsz.howtogo.route.Destination;
 import net.minecraft.client.Minecraft;
@@ -113,12 +111,6 @@ public final class XaeroMinimapRouteProvider
         buffer.add(XaeroMinimapRouteElement.networkLayer(
                 XaeroMinimapRouteElement.Kind.RAILS, anchorX, anchorZ,
                 RailTrackStore.network()));
-        buffer.add(XaeroMinimapRouteElement.networkLayer(
-                XaeroMinimapRouteElement.Kind.MTR_LAYER, anchorX, anchorZ,
-                MtrTransit.railLayer()));
-        buffer.add(XaeroMinimapRouteElement.networkLayer(
-                XaeroMinimapRouteElement.Kind.ROADWEAVER, anchorX, anchorZ,
-                RoadWeaverLayer.drawnNetwork()));
     }
 
     /**

@@ -262,16 +262,9 @@ public static void onRenderGui(RenderGuiEvent.Post event) {
         emitNetwork(last, network, m00, m01, m02, m10, m11, m12,
                 ROAD_THICKNESS * 0.5, pale, minX, minY, maxX, maxY);
 
-        // The machine-read rails -- Create's tracks and MTR's -- drawn with the roads and culled by the same reach. Each layer is drawn chain by chain, so a long rail is one stroke rather than one per sampled piece.
+        // Create / Steam 'n' Rails tracks drawn with the roads and culled by the same reach.
         emitNetwork(last, RailTrackStore.network(), m00, m01, m02, m10, m11, m12,
                 ROAD_THICKNESS * 0.5, pale, minX, minY, maxX, maxY);
-        emitNetwork(last, MtrTransit.railLayer(), m00, m01, m02, m10, m11, m12,
-                ROAD_THICKNESS * 0.5, pale, minX, minY, maxX, maxY);
-
-        // The roads read out of RoadWeaver, with the same two passes and the same reach: they are drawn on the world map and planned over. Drawn chain by chain -- whole roads rather than one piece at a time -- and chains outside this window are skipped before anything is projected.
-        emitNetworkInBox(last, RoadWeaverLayer.drawnNetwork(), m00, m01, m02, m10, m11, m12,
-                ROAD_THICKNESS * 0.5, pale, minX, minY, maxX, maxY,
-                playerX - reach, playerZ - reach, playerX + reach, playerZ + reach);
 
         // The public transport lines, under the route, so a journey can be read off the mini-map without opening the full map. No line names here, for the reason above. The same strokes RoadElementRenderer transitStrokesFor draws, thinned to the zoom; the player's switch hides them as it does everywhere.
         if (MapFilter.showsLines()) {

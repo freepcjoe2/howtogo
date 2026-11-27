@@ -5,8 +5,6 @@ import bili.dongsz.howtogo.api.ClientScheduler;
 import bili.dongsz.howtogo.client.AddonRoadStore;
 import bili.dongsz.howtogo.client.AutoSelfTest;
 import bili.dongsz.howtogo.client.MapFilterOverlay;
-import bili.dongsz.howtogo.client.MtrClientData;
-import bili.dongsz.howtogo.client.MtrOverlayToggles;
 import bili.dongsz.howtogo.client.Narration;
 import bili.dongsz.howtogo.client.NavHudRenderer;
 import bili.dongsz.howtogo.client.NavMapMode;
@@ -17,7 +15,6 @@ import bili.dongsz.howtogo.client.RoadEditHandler;
 import bili.dongsz.howtogo.client.RoadEditSession;
 import bili.dongsz.howtogo.client.RoadLayer;
 import bili.dongsz.howtogo.client.RoadStore;
-import bili.dongsz.howtogo.client.RoadWeaverLayer;
 import bili.dongsz.howtogo.client.TransitLineStore;
 import bili.dongsz.howtogo.export.WebExportManager;
 import bili.dongsz.howtogo.store.RoutePreferenceStore;
@@ -92,16 +89,11 @@ public final class HowToGo {
             HowToGoTicks.onClientTick(PlaceDetailStore::tick);
             HowToGoTicks.onClientTick(TransitLineStore::tick);
             HowToGoTicks.onClientTick(RailTrackStore::tick);
-            // RoadWeaver's roads, from its client map snapshot or its own store while hosting.
-            HowToGoTicks.onClientTick(RoadWeaverLayer::tick);
-            HowToGoTicks.onClientTick(MtrClientData::tick);
             // Addon layers: one version comparison per source per tick, re-read only when it moves.
             HowToGoTicks.onClientTick(AddonRoadStore::tick);
             HowToGoTicks.onClientTick(RoadEditSession::tick);
             // The main screen's key is for the world rather than a screen, so it is read from the tick.
             HowToGoTicks.onClientTick(RoadEditHandler::tickMainMenuKey);
-            // MTR Map Overlay sets its two map toggles only at runtime, so their last state
-            HowToGoTicks.onClientTick(MtrOverlayToggles::tick);
             // The browser map's server, if the config starts it: waits for a loaded world, since
             HowToGoTicks.onClientTick(WebMapService::tick);
             HowToGoTicks.onClientTick(Navigation::tick);
@@ -132,8 +124,6 @@ public final class HowToGo {
             modEventBus.addListener((ModConfigEvent.Reloading event) -> {
                 Navigation.reloadConfiguredMode();
                 RoutePreferenceStore.load();
-                // RoadWeaverLayer bakes its source class, so a change to this key must make it re-read.
-                RoadWeaverLayer.invalidate();
             });
             // Client setup runs after config is read, so this is where the configured travel mode
             modEventBus.addListener((FMLClientSetupEvent event) -> {

@@ -14,8 +14,11 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.tags.TagKey;
 import net.minecraft.util.StringRepresentable;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -135,8 +138,8 @@ public final class RailTrackStore {
     private static int graphVersion;
     private static boolean reportedGraphBuild;
 
-    private static Set<ResourceLocation> trackBlocks = Set.of();
-    private static Set<ResourceLocation> stationBlocks = Set.of();
+    private static BlockMatcher trackMatcher = BlockMatcher.EMPTY;
+    private static BlockMatcher stationMatcher = BlockMatcher.EMPTY;
     private static List<? extends String> configuredTrackIds = List.of();
     private static List<? extends String> configuredStationIds = List.of();
 
@@ -367,7 +370,7 @@ public final class RailTrackStore {
             report();
             return;
         }
-        if (trackBlocks.isEmpty() && stationBlocks.isEmpty()) {
+        if (trackMatcher.isEmpty() && stationMatcher.isEmpty()) {
             // Nothing is configured to look for, so there is nothing to read.
             report();
             return;
@@ -514,7 +517,7 @@ public final class RailTrackStore {
         if (source == Source.CREATE_GRAPH) {
             return layerStations;
         }
-        if (stationBlocks.isEmpty()) {
+        if (stationMatcher.isEmpty()) {
             return List.of();
         }
         List<Station> result = new ArrayList<>();
@@ -533,69 +536,27 @@ public final class RailTrackStore {
      * layers are never saved with the player's roads.
      * Three layers are merged: Create rails, MTR rails, RoadWeaver roads.
      */
-    public static RoadNetwork forRouting(TravelMode mode, RoutePreferences preferences) {
-        return forRouting(mode, preferences, true);
-    }
-
     /**
-     * The same, with MTR's route marks left out on request.
-     * A line with them switched off needs a network that never had them (see RideRoads).
-     * @param withMtrMarks whether MTR's rails are merged in
+     * Merges Create / Steam 'n' Rails tracks into handDrawn when mode can ride rails.
      */
-    public static RoadNetwork forRouting(TravelMode mode, RoutePreferences preferences,
-                                         boolean withMtrMarks) {
+    public static RoadNetwork forRouting(TravelMode mode, RoutePreferences preferences) {
         RoadNetwork handDrawn = RoadStore.get();
-        // What a mode may travel on; avoidances are deliberately not consulted, or a line that declared
-        // itself a railway would lose its rails.
         boolean movesOnRails = mode != null && mode.allows(RoadClass.RAIL);
-        RoadNetwork mtr = withMtrMarks && movesOnMtrMarks(mode) ? MtrTransit.railLayer()
-                : new RoadNetwork();
-        // RoadWeaver's roads when the config lets a trip use them; null rather than empty so the common
-        // case allocates nothing.
-        RoadNetwork roadWeaver = RoadWeaverLayer.routingNetwork(mode);
-        if ((!active() || !movesOnRails) && mtr.segmentCount() == 0
-                && (roadWeaver == null || roadWeaver.segmentCount() == 0)) {
+        if (!active() || !movesOnRails || coarse.segmentCount() == 0) {
             return handDrawn;
         }
         RoadNetwork merged = handDrawn.deepCopy();
-        if (active() && movesOnRails) {
-            for (RoadNode node : coarse.nodesSnapshot()) {
-                merged.putNode(node.copy());
-            }
-            for (RoadSegment segment : coarse.segmentsSnapshot()) {
-                merged.putSegment(segment.copy());
-            }
-        }
-        // MTR's marks are gated inside the layer, so there is nothing to check here.
-        for (RoadNode node : mtr.nodesSnapshot()) {
+        for (RoadNode node : coarse.nodesSnapshot()) {
             merged.putNode(node.copy());
         }
-        for (RoadSegment segment : mtr.segmentsSnapshot()) {
+        for (RoadSegment segment : coarse.segmentsSnapshot()) {
             merged.putSegment(segment.copy());
-        }
-        if (roadWeaver != null) {
-            for (RoadNode node : roadWeaver.nodesSnapshot()) {
-                merged.putNode(node.copy());
-            }
-            for (RoadSegment segment : roadWeaver.segmentsSnapshot()) {
-                merged.putSegment(segment.copy());
-            }
         }
         return merged;
     }
 
     /**
-     * Whether a mode can travel on MTR's marks: both classes (rail and water), or a boat line would
-     * be planned as if its switch were off.
-     */
-    static boolean movesOnMtrMarks(TravelMode mode) {
-        return mode != null && (mode.allows(RoadClass.RAIL) || mode.allows(RoadClass.WATER));
-    }
-
-
-    /**
-     * Re-reads the configured block ids, parsed once: parsed because the test runs inside the block
-     * loop. The lists are compared first, so an unchanged config costs nothing.
+     * Re-reads configured track/station matchers (exact IDs, #tags, or namespace:prefix* wildcards).
      */
     private static void refreshBlockIds() {
         List<? extends String> trackIds = RoadConfig.createTrackBlockIds();
@@ -605,27 +566,91 @@ public final class RailTrackStore {
         }
         configuredTrackIds = trackIds;
         configuredStationIds = stationIds;
-        trackBlocks = parseIds(trackIds);
-        stationBlocks = parseIds(stationIds);
-        HowToGo.logInfo("[HowToGo] Create track layer: reading {} track id(s) and {} station id(s)",
-                trackBlocks.size(), stationBlocks.size());
+        trackMatcher = parseMatcher(trackIds);
+        stationMatcher = parseMatcher(stationIds);
+        HowToGo.logInfo("[HowToGo] Create track layer: reading {} track rule(s) and {} station rule(s)",
+                trackMatcher.ruleCount(), stationMatcher.ruleCount());
     }
 
-    private static Set<ResourceLocation> parseIds(List<? extends String> ids) {
-        Set<ResourceLocation> parsed = new HashSet<>();
-        for (String id : ids) {
-            ResourceLocation location = id == null ? null : ResourceLocation.tryParse(id.trim());
-            if (location == null) {
-                if (!warnedBadId) {
-                    warnedBadId = true;
-                    HowToGo.LOGGER.warn("[HowToGo] ignoring block id \"{}\" in the track layer config; "
-                            + "expected namespace:path", id);
-                }
+    private static BlockMatcher parseMatcher(List<? extends String> entries) {
+        Set<ResourceLocation> exact = new HashSet<>();
+        List<TagKey<Block>> tags = new ArrayList<>();
+        List<PrefixPattern> prefixes = new ArrayList<>();
+        for (String raw : entries) {
+            if (raw == null) {
                 continue;
             }
-            parsed.add(location);
+            String trimmed = raw.trim();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            if (trimmed.startsWith("#")) {
+                ResourceLocation tagId = ResourceLocation.tryParse(trimmed.substring(1).trim());
+                if (tagId != null) {
+                    tags.add(TagKey.create(Registries.BLOCK, tagId));
+                    continue;
+                }
+            } else if (trimmed.endsWith("*")) {
+                String stem = trimmed.substring(0, trimmed.length() - 1);
+                int colon = stem.indexOf(':');
+                if (colon > 0) {
+                    String ns = stem.substring(0, colon);
+                    String pathPrefix = stem.substring(colon + 1);
+                    prefixes.add(new PrefixPattern(ns, pathPrefix));
+                    continue;
+                }
+            } else {
+                ResourceLocation location = ResourceLocation.tryParse(trimmed);
+                if (location != null) {
+                    exact.add(location);
+                    continue;
+                }
+            }
+            if (!warnedBadId) {
+                warnedBadId = true;
+                HowToGo.LOGGER.warn("[HowToGo] ignoring block matcher \"{}\" in the track layer config; "
+                        + "expected namespace:path, #namespace:tag, or namespace:prefix*", raw);
+            }
         }
-        return parsed;
+        return new BlockMatcher(Set.copyOf(exact), List.copyOf(tags), List.copyOf(prefixes));
+    }
+
+    private record PrefixPattern(String namespace, String pathPrefix) {
+        boolean matches(ResourceLocation id) {
+            return id != null && namespace.equals(id.getNamespace())
+                    && id.getPath().startsWith(pathPrefix);
+        }
+    }
+
+    private record BlockMatcher(Set<ResourceLocation> exact, List<TagKey<Block>> tags,
+                                List<PrefixPattern> prefixes) {
+        static final BlockMatcher EMPTY = new BlockMatcher(Set.of(), List.of(), List.of());
+
+        boolean isEmpty() {
+            return exact.isEmpty() && tags.isEmpty() && prefixes.isEmpty();
+        }
+
+        int ruleCount() {
+            return exact.size() + tags.size() + prefixes.size();
+        }
+
+        boolean matches(BlockState state) {
+            ResourceLocation id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
+            if (id != null && exact.contains(id)) {
+                return true;
+            }
+            for (TagKey<Block> tag : tags) {
+                if (state.is(tag)) {
+                    return true;
+                }
+            }
+            for (PrefixPattern prefix : prefixes) {
+                if (prefix.matches(id)) {
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 
 
@@ -733,8 +758,8 @@ public final class RailTrackStore {
             if (section == null || section.hasOnlyAir()) {
                 continue;
             }
-            boolean maybeTrack = !trackBlocks.isEmpty() && section.maybeHas(RailTrackStore::isTrack);
-            boolean maybeStation = !stationBlocks.isEmpty() && section.maybeHas(RailTrackStore::isStation);
+            boolean maybeTrack = !trackMatcher.isEmpty() && section.maybeHas(RailTrackStore::isTrack);
+            boolean maybeStation = !stationMatcher.isEmpty() && section.maybeHas(RailTrackStore::isStation);
             if (!maybeTrack && !maybeStation) {
                 continue;
             }
@@ -810,13 +835,11 @@ public final class RailTrackStore {
     }
 
     private static boolean isTrack(BlockState state) {
-        ResourceLocation key = BuiltInRegistries.BLOCK.getKey(state.getBlock());
-        return key != null && trackBlocks.contains(key);
+        return trackMatcher.matches(state);
     }
 
     private static boolean isStation(BlockState state) {
-        ResourceLocation key = BuiltInRegistries.BLOCK.getKey(state.getBlock());
-        return key != null && stationBlocks.contains(key);
+        return stationMatcher.matches(state);
     }
 
     private static long chunkKey(int chunkX, int chunkZ) {

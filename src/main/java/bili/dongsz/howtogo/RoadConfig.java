@@ -158,17 +158,6 @@ public final class RoadConfig {
      */
     private static final ForgeConfigSpec.DoubleValue WALK_OFFROAD_BLOCKS;
     private static final ForgeConfigSpec.IntValue CREATE_TRACK_CHUNKS_PER_SECOND;
-    private static final ForgeConfigSpec.BooleanValue MTR_TRANSIT;
-    private static final ForgeConfigSpec.BooleanValue MTR_FULL_MAP;
-    private static final ForgeConfigSpec.BooleanValue MTR_MAP_OVERLAY;
-    private static final ForgeConfigSpec.BooleanValue MTR_SERVER_SYNC;
-    private static final ForgeConfigSpec.IntValue MTR_STATION_MERGE_BLOCKS;
-    private static final ForgeConfigSpec.BooleanValue MTR_AUTO_ROUTE_MARKS;
-    private static final ForgeConfigSpec.BooleanValue ROADWEAVER_ROADS;
-    private static final ForgeConfigSpec.ConfigValue<String> ROADWEAVER_ROAD_CLASS;
-    private static final ForgeConfigSpec.BooleanValue ROADWEAVER_FULL_MAP;
-    private static final ForgeConfigSpec.BooleanValue ROADWEAVER_STRUCTURES;
-    private static final ForgeConfigSpec.BooleanValue ROADWEAVER_ROUTING;
     private static final ForgeConfigSpec.BooleanValue DEBUG_LOG;
     private static final ForgeConfigSpec.BooleanValue LOG_INFO;
     private static final ForgeConfigSpec.BooleanValue WEBMAP_AUTO_START;
@@ -375,7 +364,7 @@ public final class RoadConfig {
 
         DEFAULT_TRAVEL_MODE = builder.comment(
                         "Travel mode navigation starts in, and the one the estimates are made for.",
-                        "Valid ids: \"walk\", \"drive\" and \"transit\".")
+                        "Valid ids: \"walk\" and \"transit\".")
                 .translation("howtogo.configuration.default_travel_mode")
                 .define("default_travel_mode", TravelMode.WALK.id());
 
@@ -484,24 +473,20 @@ public final class RoadConfig {
                 .define("create_train_tracks", true);
 
         CREATE_TRACK_BLOCK_IDS = builder.comment(
-                        "Block ids to read as track. Matched against the block's registry name, so only",
-                        "blocks that exist in this world can match anything, and an id for a mod that is",
-                        "not installed costs nothing.",
-                        "\"create:track\" is Create's Train Track. \"create:fake_track\" -- its invisible",
-                        "Track Marker for Maps -- is deliberately not included: it is a marker rather",
-                        "than a surface and could draw lines where no track runs.")
+                        "Block ids, #tags, or namespace:prefix* wildcards to read as track.",
+                        "Includes Create tracks (#create:tracks) and Create: Steam 'n' Rails tracks (railways:track_*).",
+                        "\"create:fake_track\" is ignored unless matched explicitly.")
                 .translation("howtogo.configuration.create_track_block_ids")
-                .defineListAllowEmpty(List.of("create_track_block_ids"), () -> List.of("create:track"),
+                .defineListAllowEmpty(List.of("create_track_block_ids"),
+                        () -> List.of("create:track", "#create:tracks", "railways:track_*"),
                         element -> element instanceof String);
 
         CREATE_STATION_BLOCK_IDS = builder.comment(
-                        "Block ids whose positions become destinations, listed in the picker under their",
-                        "own source. \"create:track_station\" is Create's Train Station.",
-                        "They are named from their position: Create keeps a station's name on its",
-                        "server-side railway data, and the block entity that reaches the client carries",
-                        "no name, so there is nothing here to read it from.")
+                        "Block ids, #tags, or namespace:prefix* wildcards whose positions become station destinations.",
+                        "\"create:track_station\" is Create's Train Station.")
                 .translation("howtogo.configuration.create_station_block_ids")
-                .defineListAllowEmpty(List.of("create_station_block_ids"), () -> List.of("create:track_station"),
+                .defineListAllowEmpty(List.of("create_station_block_ids"),
+                        () -> List.of("create:track_station", "railways:track_station"),
                         element -> element instanceof String);
 
         CREATE_TRACK_SCAN_RADIUS = builder.comment(
@@ -526,182 +511,6 @@ public final class RoadConfig {
                         "is no longer read.")
                 .translation("howtogo.configuration.create_track_chunks_per_second")
                 .defineInRange("create_track_chunks_per_second", 20, 1, 512);
-
-        MTR_TRANSIT = builder.comment(
-                        "Whether MTR's stations and lines are read out and offered as this mod's own.",
-                        "Read reflectively and only on the client, so with MTR absent nothing here does",
-                        "anything at all and no dependency is needed in either direction.",
-                        "MTR keeps its world on its own server and sends a client only what is near it,",
-                        "so a reading on its own is the part of the network around the player, refreshed",
-                        "as they move. That window is folded into what the earlier ones taught, and",
-                        "mtr_full_map asks the whole network for the rest -- see below. Lines are read by",
-                        "type: a train or cable car becomes a rail line and a boat becomes a water line,",
-                        "and anything else -- an aeroplane, or a type a later MTR adds -- is left alone",
-                        "rather than guessed at.")
-                .translation("howtogo.configuration.mtr_transit")
-                .define("mtr_transit", true);
-
-        MTR_FULL_MAP = builder.comment(
-                        "Whether MTR's whole railway is read, rather than only the part of it the client",
-                        "has been sent. MTR's server sends a client the stations and lines within a",
-                        "couple of hundred blocks of it, which is why a network read a window at a time",
-                        "is missing every station the player has not walked to yet.",
-                        "On: while the player hosts the world -- single player, or a world opened to LAN",
-                        "-- the railway MTR is simulating is read directly out of the process the game is",
-                        "already running, so every station and every line is known at once, for every",
-                        "player in that world.",
-                        "Off, or connected to somebody else's server: nothing changes, and the mod offers",
-                        "what it has been sent, kept and added to as the player travels.",
-                        "Nothing is ever written to MTR's data either way: this is a read of a live",
-                        "simulation, taken on MTR's own thread, and the railway stays MTR's.")
-                .translation("howtogo.configuration.mtr_full_map")
-                .define("mtr_full_map", true);
-
-        MTR_MAP_OVERLAY = builder.comment(
-                        "Whether the whole railway MTR Map Overlay has fetched from the server is read",
-                        "as a fallback and offered as this mod's own. That mod (id \"mtrmap\") asks the",
-                        "server for a snapshot of every line, station and rail of MTR's network and keeps",
-                        "it on the client, so with it installed -- and with it installed on the server",
-                        "too, which is what the snapshot needs -- the whole railway is known here whatever",
-                        "the player is connected to.",
-                        "It is read only when this mod has no fuller reading of its own: the railway the",
-                        "server sent (mtr_server_sync, which needs this mod on the server) or the one this",
-                        "process is simulating (mtr_full_map, single player). Those are taken from the",
-                        "simulation itself rather than from another mod's snapshot of it, so they win",
-                        "whenever they exist -- and when they do, this reading is not taken at all, so the",
-                        "same stations cannot be offered twice through two readers that disagree.",
-                        "It is also the only reading that says which rails each line runs along, so as a",
-                        "fallback it is the one that draws a line along its railway rather than between",
-                        "its stations, and across the whole network rather than only where the player has",
-                        "been.",
-                        "Read reflectively, so with the mod absent nothing here does anything at all and",
-                        "no dependency is needed in either direction; a server that does not have it",
-                        "leaves the client with nothing but the radius-limited data MTR already sends,",
-                        "which this ignores rather than reads twice.")
-                .translation("howtogo.configuration.mtr_map_overlay")
-                .define("mtr_map_overlay", true);
-
-        MTR_SERVER_SYNC = builder.comment(
-                        "Whether the server's own reading of MTR is asked for and used. On, the client",
-                        "says hello when it joins, and a server running this mod answers with the whole",
-                        "railway it is simulating -- every station, line and rail of every dimension, read",
-                        "on MTR's own thread and sent in parts. It is preferred over MTR Map Overlay's",
-                        "snapshot, which is then not read at all, and over MTR's own radius-limited window.",
-                        "Off, the client asks for nothing and behaves exactly as it did before this sync",
-                        "existed. The server has no switch: it only ever answers a client that asked, and",
-                        "a client that has not asked is sent nothing.",
-                        "This is a client setting -- it decides what this client asks for. A server with",
-                        "this mod sends nothing to a client without it, and a client with this mod asks",
-                        "nothing of a server without it.")
-                .translation("howtogo.configuration.mtr_server_sync")
-                .define("mtr_server_sync", true);
-
-        MTR_STATION_MERGE_BLOCKS = builder.comment(
-                        "How far apart two of MTR's stations may be and still be one station here,",
-                        "in blocks. MTR makes a separate station of every area the player draws, so a",
-                        "station built a platform at a time arrives as several stations with the same",
-                        "name -- and a destination picker listing the same station four times, with a",
-                        "line calling at whichever of them it happens to stop in, is no use to anyone.",
-                        "Two MTR stations whose names match, ignoring case and surrounding spaces, and",
-                        "whose boarding points are within this distance, are therefore offered as one",
-                        "place: one entry in the picker, one marker on the map, one stop for a line to",
-                        "call at, placed between their platforms.",
-                        "Stations with no name of their own are never merged, because every nameless",
-                        "station would then be one place. Zero turns the rule off and offers MTR's",
-                        "stations exactly as MTR has them.")
-                .translation("howtogo.configuration.mtr_station_merge_blocks")
-                .defineInRange("mtr_station_merge_blocks", 256, 0, 4096);
-
-        MTR_AUTO_ROUTE_MARKS = builder.comment(
-                        "Whether a line read out of MTR brings its own track with it, as a line of this",
-                        "mod's roads.",
-                        "On: the stretch of MTR's rails the line runs along is marked as read-only rail",
-                        "or water roads, so a ride along that line is planned along the track MTR",
-                        "actually laid. They are never saved with your roads and never editable, and a",
-                        "line's marks are of the line's own type -- a boat line's are its waterway.",
-                        "Off: no track is added, and a line's stops are matched to the roads you drew",
-                        "near them by the ordinary rule -- the one this mod used before it knew anything",
-                        "about MTR. That is the right answer for a line that runs on roads or water you",
-                        "have already drawn, and the wrong one for a line whose track is its own.",
-                        "This is the default for a line nobody has answered for: the line editor has a",
-                        "switch beside each line read out of MTR, and an answer given there is kept per",
-                        "line and overrides this one.")
-                .translation("howtogo.configuration.mtr_auto_route_marks")
-                .define("mtr_auto_route_marks", true);
-
-        ROADWEAVER_ROADS = builder.comment(
-                        "Whether the roads RoadWeaver (阡陌交通) generates are read out and offered as",
-                        "roads of this mod, and the structures they join offered as destinations.",
-                        "RoadWeaver has no API for this and no dependency exists in either direction:",
-                        "its map data and its road store are read reflectively, so with RoadWeaver",
-                        "absent or changed there is simply nothing read, and nothing else changes.",
-                        "They are read-only -- never saved with your roads and never editable -- and",
-                        "turning this off empties the layer on the next client tick.",
-                        "RoadWeaver stops a road short of the structure it serves, so the end of each",
-                        "completed connection is joined to its structure with a straight line; those",
-                        "connectors belong to this layer and go away with it.",
-                        "Read from RoadWeaver's own road store while you host the world (single",
-                        "player or LAN), so all of it is known without opening its map. On somebody",
-                        "else's server only what RoadWeaver has sent is read, which is why its road",
-                        "map (H) has to have been opened once in the session for the layer to be",
-                        "complete; RoadWeaver's own patches keep it current after that.")
-                .translation("howtogo.configuration.roadweaver_roads")
-                .define("roadweaver_roads", true);
-
-        ROADWEAVER_ROAD_CLASS = builder.comment(
-                        "What class the roads read out of RoadWeaver are drawn and planned as.",
-                        "\"auto\" (the default) is the footpath: every road RoadWeaver builds is a",
-                        "path it laid through the world -- dirt, gravel, planks, biome materials --",
-                        "and its width is how many blocks it paved, not a statement that a wide one",
-                        "is a road for vehicles.",
-                        "A class id -- \"highway\", \"road\", \"path\", \"rail\", \"water\" or \"ice\" --",
-                        "forces that class for every one of its roads instead, which is how a player",
-                        "who wants to drive on them makes them roads.",
-                        "The class also decides which travel modes may use those roads and what pace",
-                        "they are given, so a forced \"path\" is planned on foot and a forced",
-                        "\"highway\" is driven as well as walked.")
-                .translation("howtogo.configuration.roadweaver_road_class")
-                .define("roadweaver_road_class", "auto");
-
-        ROADWEAVER_FULL_MAP = builder.comment(
-                        "Whether RoadWeaver's whole road store is read while you host the world,",
-                        "rather than only the part of it its map has sent.",
-                        "On: single player and worlds opened to LAN read the road network RoadWeaver",
-                        "is keeping in this process directly, so every road and every structure is",
-                        "known at once and RoadWeaver's map never has to be opened. The reading is",
-                        "taken on the integrated server's thread and converted off it; nothing is",
-                        "ever written to RoadWeaver's data.",
-                        "Off, or connected to somebody else's server: what RoadWeaver has sent to the",
-                        "client's map is used instead, which is the part around the last view opened",
-                        "plus the patches it broadcasts afterwards.")
-                .translation("howtogo.configuration.roadweaver_full_map")
-                .define("roadweaver_full_map", true);
-
-        ROADWEAVER_STRUCTURES = builder.comment(
-                        "Whether the structures RoadWeaver joined with roads are offered as",
-                        "destinations, under their own source in the destination picker.",
-                        "A structure is a place a player asks to be taken to, which is what makes a",
-                        "road network read out of RoadWeaver useful at all: the roads can be planned",
-                        "over either way, but this is what lets one of the places they lead to be",
-                        "chosen. Its name is its structure id, translated when a name exists; a",
-                        "structure RoadWeaver could not identify is named by its coordinates.")
-                .translation("howtogo.configuration.roadweaver_structures")
-                .define("roadweaver_structures", true);
-
-        ROADWEAVER_ROUTING = builder.comment(
-                        "Whether trips may be planned over the roads read out of RoadWeaver.",
-                        "On, the roads take part in walking and driving the same way hand-drawn roads",
-                        "do: a trip may start, end or change onto them, and the roads drawn under a",
-                        "route are the roads it was planned along. They are joined to each other only",
-                        "where RoadWeaver joined them, and to your own roads only where they meet --",
-                        "a crossing that shares no point is a bridge, not a crossroads. The structures",
-                        "they lead to are reachable by the straight connectors added where RoadWeaver",
-                        "trimmed a road short of the structure.",
-                        "Off, they are still drawn -- the layer is a map of the world either way --",
-                        "but no trip is planned over them, and its destinations are reached by the",
-                        "same rules as before this integration existed.")
-                .translation("howtogo.configuration.roadweaver_routing")
-                .define("roadweaver_routing", true);
 
         DEBUG_LOG = builder.comment(
                         "Whether this mod's own diagnostics are written to the log.",
@@ -1073,14 +882,16 @@ public final class RoadConfig {
         }
     }
 
-    /** Block ids to read as track, empty only when the config says so. */
+    /** Block ids, tags, or wildcards to read as track, empty only when the config says so. */
     public static List<? extends String> createTrackBlockIds() {
-        return configuredList(CREATE_TRACK_BLOCK_IDS, "create:track");
+        return configuredList(CREATE_TRACK_BLOCK_IDS,
+                List.of("create:track", "#create:tracks", "railways:track_*"));
     }
 
-    /** Block ids whose positions become destinations. */
+    /** Block ids, tags, or wildcards whose positions become destinations. */
     public static List<? extends String> createStationBlockIds() {
-        return configuredList(CREATE_STATION_BLOCK_IDS, "create:track_station");
+        return configuredList(CREATE_STATION_BLOCK_IDS,
+                List.of("create:track_station", "railways:track_station"));
     }
 
     /** Scan radius around the player in blocks, or the declared default before the config loads. */
@@ -1102,131 +913,16 @@ public final class RoadConfig {
     }
 
     private static List<? extends String> configuredList(
-            ForgeConfigSpec.ConfigValue<List<? extends String>> value, String fallback) {
+            ForgeConfigSpec.ConfigValue<List<? extends String>> value, List<String> fallback) {
         try {
             List<? extends String> loaded = value.get();
             return loaded == null ? List.of() : loaded;
         } catch (IllegalStateException notLoadedYet) {
-            return List.of(fallback);
+            return fallback;
         }
     }
 
-
-    /** Whether MTR's stations and lines are read out; on before the config loads. */
-    public static boolean mtrTransit() {
-        try {
-            return MTR_TRANSIT.get();
-        } catch (IllegalStateException notLoadedYet) {
-            return true;
-        }
-    }
-
-    /** Whether MTR's whole railway is read rather than only the window around the player. */
-    public static boolean mtrFullMap() {
-        try {
-            return MTR_FULL_MAP.get();
-        } catch (IllegalStateException notLoadedYet) {
-            return true;
-        }
-    }
-
-    /** Whether the whole railway MTR Map Overlay fetched is read; on before the config loads. */
-    public static boolean mtrMapOverlay() {
-        try {
-            return MTR_MAP_OVERLAY.get();
-        } catch (IllegalStateException notLoadedYet) {
-            return true;
-        }
-    }
-
-    /**
-     * Whether the server's own reading of MTR is asked for and used.
-     * On, the client says hello on join and prefers the server's full reading over MTR Map Overlay's snapshot, which is then not read. Off, it asks for nothing and behaves as before. The server only ever answers a client that asked.
-     */
-    public static boolean mtrServerSync() {
-        try {
-            return MTR_SERVER_SYNC.get();
-        } catch (IllegalStateException notLoadedYet) {
-            return true;
-        }
-    }
-
-    /**
-     * How far apart two MTR stations may be and still be one place here, in blocks.
-     * The declared default also stands in the regression harness, which has no config file, so a reading of MTR's shapes converts the same way there.
-     */
-    public static int mtrStationMergeBlocks() {
-        try {
-            return MTR_STATION_MERGE_BLOCKS.get();
-        } catch (IllegalStateException notLoadedYet) {
-            return 256;
-        }
-    }
-
-    /** Whether a line read out of MTR brings its own rails; on before the config loads. */
-    public static boolean mtrAutoRouteMarks() {
-        try {
-            return MTR_AUTO_ROUTE_MARKS.get();
-        } catch (IllegalStateException notLoadedYet) {
-            return true;
-        }
-    }
-
-
-    /** Whether RoadWeaver's roads are read; on before the config loads. */
-    public static boolean roadWeaverRoads() {
-        try {
-            return ROADWEAVER_ROADS.get();
-        } catch (IllegalStateException notLoadedYet) {
-            return true;
-        }
-    }
-
-    /**
-     * The class configured for RoadWeaver's roads, or "auto" before the config is read.
-     * Text rather than the parsed class, so "not configured" can be told from a typo; both make the caller choose a class per road, which auto asks for anyway.
-     */
-    public static String roadWeaverRoadClass() {
-        try {
-            String configured = ROADWEAVER_ROAD_CLASS.get();
-            return configured == null ? "auto" : configured;
-        } catch (IllegalStateException notLoadedYet) {
-            return "auto";
-        }
-    }
-
-    // Whether RoadWeaver's whole road store is read while the player hosts the world.
-    public static boolean roadWeaverFullMap() {
-        try {
-            return ROADWEAVER_FULL_MAP.get();
-        } catch (IllegalStateException notLoadedYet) {
-            return true;
-        }
-    }
-
-    /** Whether RoadWeaver's structures are offered as destinations; on before the config loads. */
-    public static boolean roadWeaverStructures() {
-        try {
-            return ROADWEAVER_STRUCTURES.get();
-        } catch (IllegalStateException notLoadedYet) {
-            return true;
-        }
-    }
-
-    /** Whether trips may be planned over RoadWeaver's roads; on before the config loads. */
-    public static boolean roadWeaverRouting() {
-        try {
-            return ROADWEAVER_ROUTING.get();
-        } catch (IllegalStateException notLoadedYet) {
-            return true;
-        }
-    }
-
-
-    /**
-     * The port the browser map asks for, or the declared default before the config is read.
-     * A default rather than null: there is no wrong answer, and the port is needed the moment a player types the command, possibly before the file has ever been read.
-     */
+    /** The port the browser map asks for, or the declared default before the config is read. */
     public static int webMapPort() {
         try {
             return WEBMAP_PORT.get();
@@ -1300,18 +996,6 @@ public final class RoadConfig {
 
     public static void setCreateTrainTracks(boolean on) {
         write(CREATE_TRAIN_TRACKS, on);
-    }
-
-    public static void setMtrTransit(boolean on) {
-        write(MTR_TRANSIT, on);
-    }
-
-    public static void setMtrFullMap(boolean on) {
-        write(MTR_FULL_MAP, on);
-    }
-
-    public static void setRoadWeaverRoads(boolean on) {
-        write(ROADWEAVER_ROADS, on);
     }
 
     public static void setWebMapAutoStart(boolean on) {

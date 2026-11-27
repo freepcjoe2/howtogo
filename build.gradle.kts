@@ -59,22 +59,6 @@ sourceSets {
 
 val libsDir = file("libs")
 
-// Optional MCphone integration: compiled only when a 1.20.1 Forge MCphone API jar is placed in libs/.
-val mcphoneApiJar = fileTree(libsDir) {
-    include("mcphone-*-$mcVersion-forge*.jar")
-}.find { f ->
-    try {
-        ZipFile(f).getEntry("com/november/mcphone/api/client/app/IPhoneApp.class") != null
-    } catch (_: Exception) {
-        false
-    }
-}
-
-if (mcphoneApiJar == null) {
-    sourceSets.main.get().java.exclude("**/compat/mcphone/**")
-    sourceSets.main.get().resources.exclude("META-INF/services/com.november.mcphone.api.client.app.IPhoneApp")
-}
-
 // Optional Xaero's Minimap overlay: prefer a local 1.20.1 Forge minimap jar in libs/, or fall back to Modrinth.
 val minimapApiJar = fileTree(libsDir) {
     include(
@@ -128,7 +112,6 @@ dependencies {
     } else {
         modCompileOnly(xaeroMinimapCoordinate)
     }
-    mcphoneApiJar?.let { modCompileOnly(files(it)) }
 }
 
 tasks.named<ProcessResources>("processResources") {

@@ -1475,26 +1475,23 @@ public final class LinePlanner {
 
 
     /**
-     * The mode a ride on this kind of line is planned with. A road line is driven and the other three are
-     * ridden; the restriction to the line's own class is made by ridePreferences.
+     * The mode a ride on this kind of line is planned with; the restriction to the line's own class is
+     * made by ridePreferences.
      */
     public static TravelMode rideMode(RoadClass kind) {
-        return kind == RoadClass.ROAD ? TravelMode.DRIVE : TravelMode.TRANSIT;
+        return TravelMode.TRANSIT;
     }
 
     /**
      * The routing policy for a ride on a line of this kind: everything except that kind is avoided. This
      * is what makes a line's declared type real -- a ride on a water line cannot take a rail that happens
-     * to be shorter. A road line allows the highway as well as the road, since those are the same vehicle
-     * on a wider surface.
+     * to be shorter.
      * The player's own avoidances are deliberately not merged in: someone who built a line of that kind
      * chose to travel on it, and a global "avoid rails" would make the line silently unusable. The metric
      * and minor-road policy are kept because they say how to choose between routes.
      */
     public static RoutePreferences ridePreferences(RoadClass kind, RoutePreferences base) {
-        Set<RoadClass> allowed = kind == RoadClass.ROAD
-                ? Set.of(RoadClass.HIGHWAY, RoadClass.ROAD)
-                : Set.of(kind);
+        Set<RoadClass> allowed = Set.of(kind);
         Set<RoadClass> avoided = EnumSet.noneOf(RoadClass.class);
         for (RoadClass roadClass : RoadClass.values()) {
             if (!allowed.contains(roadClass)) {

@@ -75,19 +75,12 @@ public final class TransitLineScreen extends Screen implements ParentBackdrop {
     private static final int PANEL_MAX_HEIGHT = 217;
     /** Rename, earlier, later, remove: the controls each stop row carries. */
     private static final int CONTROLS = 4;
-    /** The marks switch at the right end of an imported line's row. */
-    private static final int TOGGLE_WIDTH = 12;
 
     private final Screen parent;
     /**
      * Taken once: the world cannot change while this screen is open, and re-reading it per frame would walk the whole network sixty times a second to draw the same rows.
      */
     private final List<LineStop> candidates;
-    /**
-     * The lines read out of MTR, taken once when the editor opened.
-     * Snapshot rather than live, and kept apart from the player's own: an MTR reading arrives a window at a time and changes as the player walks, and a list that reshuffled under the cursor while a stop was being placed would be worse than one a second out of date. Nothing in this screen ever writes to one.
-     */
-    private final List<TransitLine> importedLines;
 
     private String selectedId;
     private EditBox nameField;
@@ -159,9 +152,6 @@ public final class TransitLineScreen extends Screen implements ParentBackdrop {
     /** The four controls each stop row carries, keyed by the row and by their slot in it. */
     private final UiMotion.Slides stopControlHovers = new UiMotion.Slides();
 
-    /** The marks switch at the right end of an imported line's row, keyed by that row. */
-    private final UiMotion.Slides marksHovers = new UiMotion.Slides();
-
     /** The kind chips above the columns, keyed by their position in the row. */
     private final UiMotion.Slides kindHovers = new UiMotion.Slides();
 
@@ -175,31 +165,21 @@ public final class TransitLineScreen extends Screen implements ParentBackdrop {
         super(Component.translatable(TITLE));
         this.parent = parent;
         this.candidates = TransitStops.all(RoadStore.get());
-        this.importedLines = MtrTransit.lines();
         List<TransitLine> lines = listed();
         this.selectedId = lines.isEmpty() ? null : lines.get(0).id();
-        HowToGo.diagnostic("[HowToGo] line editor: {} line(s), {} of them read out of MTR, "
-                        + "{} stop(s) available", lines.size() - importedLines.size(),
-                importedLines.size(), candidates.size());
+        HowToGo.diagnostic("[HowToGo] line editor: {} line(s), {} stop(s) available",
+                lines.size(), candidates.size());
     }
 
     /**
-     * Every line the editor shows: the player's own, live, and MTR's as they were when it opened. The player's half is the store's own list because every control on this screen writes through it; MTR's half is only ever read.
+     * Every line the editor shows (all editable player lines).
      */
     private List<TransitLine> listed() {
-        List<TransitLine> own = TransitLineStore.get();
-        if (importedLines.isEmpty()) {
-            return own;
-        }
-        List<TransitLine> all = new java.util.ArrayList<>(own.size() + importedLines.size());
-        all.addAll(own);
-        all.addAll(importedLines);
-        return all;
+        return TransitLineStore.get();
     }
 
-    /** Whether the line on screen belongs to MTR, and so may be looked at and copied but not edited. */
     private boolean readOnly(TransitLine line) {
-        return MtrTransit.isImported(line);
+        return false;
     }
 
     /**
@@ -250,7 +230,7 @@ public final class TransitLineScreen extends Screen implements ParentBackdrop {
     private void newLine() {
         commitName();
         commitColour();
-        TransitLine created = new TransitLine(null, "", RoadClass.ROAD);
+        TransitLine created = new TransitLine(null, "", RoadClass.RAIL);
         TransitLineStore.get().add(created);
         TransitLineStore.markDirty();
         selectedId = created.id();
@@ -392,24 +372,6 @@ public final class TransitLineScreen extends Screen implements ParentBackdrop {
     /** The left edge of the button in slot index of the footer row. */
     private int buttonX(int slot, int index) {
         return panelX + PAD + (slot + GAP) * index;
-    }
-
-    /**
-     * Turns one imported line's own marks on or off.
-     * Per line because both answers are wanted at once -- a train's track is worth marking, a boat's water usually is not -- and the line's own kind decides what the marks are.
-     * Asked from the row the switch is drawn on rather than the selection, so it cannot act on the wrong line and has no dead state.
-     */
-    private void toggleMarks(TransitLine line) {
-        if (line == null || !readOnly(line)) {
-            return;
-        }
-        Long id = MtrTransit.mtrLineId(line);
-        if (id == null) {
-            return;
-        }
-        boolean on = MtrTransit.marksEnabled(line);
-        MtrMarks.toggle(id, on);
-        HowToGo.logInfo("[HowToGo] MTR line '{}' marks {}", line.name(), on ? "off" : "on");
     }
 
     private void refreshName() {
@@ -694,14 +656,6 @@ public final class TransitLineScreen extends Screen implements ParentBackdrop {
         // Next to the title, because both are about the line on screen as a whole. The read-only note comes first and the broken-pair one after it, each cut to the room before the name field and to what is left after the one before it.
         int noteX = panelX + PAD + 80;
         int noteRoom = Math.max(24, panelX + panelW - PAD - noteX);
-        if (readOnly(line)) {
-            String note = Component.translatable("screen.howtogo.line_from_mtr_note").getString();
-            String shown = this.font.plainSubstrByWidth(note, noteRoom);
-            graphics.drawString(this.font, shown, noteX, panelY + PAD,
-                    UiMotion.fade(UiTheme.accentSoft(), open), false);
-            noteX += this.font.width(shown) + 6;
-            noteRoom = Math.max(12, noteRoom - this.font.width(shown) - 6);
-        }
         if (hasBrokenPair()) {
             // Beside the title rather than in a status bar: it is about the line on screen as a whole, and a red stop that says nothing about why would only move the mystery.
             graphics.drawString(this.font, this.font.plainSubstrByWidth(
@@ -790,48 +744,14 @@ public final class TransitLineScreen extends Screen implements ParentBackdrop {
             String kind = Component.translatable(
                             "screen.howtogo.road_class." + candidate.kind().name().toLowerCase(Locale.ROOT))
                     .getString();
-            // As a prefix rather than a suffix, because the text is cut to the column's width: a marker at the end would be the first thing lost on a long name, and it is the one thing on this row that cannot be worked out from the rest of it.
-            String source = readOnly(candidate)
-                    ? Component.translatable("screen.howtogo.line_from_mtr").getString() + " " : "";
-            // The row's own marks switch takes the right-hand end of the row, so the name is cut to leave it: a control drawn over the text it belongs to is worse than a shorter name.
-            boolean marked = readOnly(candidate);
-            int room = columnW - 4 - (marked ? TOGGLE_WIDTH + 2 : 0) - ROW_MARKER_STEP;
-            // A one-way line says so on its row, after its kind: the list is where a player sees which lines are restricted, and a restriction visible only in that line's editor would be hidden from everyone reading the list.
+            int room = columnW - 4 - ROW_MARKER_STEP;
             String direction = candidate.oneWay()
                     ? " " + Component.translatable("screen.howtogo.line_one_way").getString() : "";
             String shown = this.font.plainSubstrByWidth(
-                    source + candidate.label() + "  (" + kind + ")" + direction, Math.max(8, room));
-            // Hovering paints the chosen fill, so both ranks of text follow the chosen row's pair: a body-text grey on the selection blue would be the one row on the screen that stops being read.
+                    candidate.label() + "  (" + kind + ")" + direction, Math.max(8, room));
             graphics.drawString(this.font, shown, linesX + 3 + ROW_MARKER_STEP, rowY + 2,
                     UiMotion.fade(rowText(UiTheme.text(), lit), arrived), false);
-            if (marked) {
-                drawMarksToggle(graphics, mouseX, mouseY, candidate, row, arrived);
-            }
         }
-    }
-
-    /**
-     * The marks switch on one imported line's row: the kind's own glyph when the line's track is marked, an empty box when it is not.
-     * Drawn rather than a widget, like the stop controls, so a window full of MTR lines does not become a window full of buttons. It is on the row because that is the only place the answer can be about the right line; a footer switch acts on whatever is selected. The box takes the button face for the same reason as the kind row, and its state is said by the glyph, not the fill.
-     */
-    private void drawMarksToggle(GuiGraphics graphics, int mouseX, int mouseY, TransitLine line,
-                                 int row, float arrived) {
-        int x = linesX + columnW - TOGGLE_WIDTH - 1;
-        int y = listY + row * ROW_HEIGHT;
-        boolean on = MtrTransit.marksEnabled(line);
-        boolean hovered = mouseX >= x && mouseX < x + TOGGLE_WIDTH
-                && mouseY >= y && mouseY < y + ROW_HEIGHT - 1;
-        float lit = marksHovers.get(row).to(hovered ? 1.0F : 0.0F).eased();
-        graphics.fill(x, y, x + TOGGLE_WIDTH - 1, y + ROW_HEIGHT - 1,
-                UiMotion.fade(UiMotion.mix(UiTheme.button(), UiTheme.buttonHover(), lit), arrived));
-        if (!on) {
-            // Nothing in the box at all, which is as different from a glyph as two states can be: a dot that differed only in colour was read as "the click did nothing".
-            return;
-        }
-        // The class the line marks in, in one character: 铁 for rail and 水 for water, so the box says what turning it on actually adds. Both are one glyph wide, so the row's text does not shift.
-        String glyph = line.kind() == RoadClass.WATER ? "\u6C34" : "\u8F68";
-        graphics.drawString(this.font, glyph, x + 1, y + 2,
-                UiMotion.fade(RoadConfig.roadColor(line.kind()), arrived), false);
     }
 
     private void drawStops(GuiGraphics graphics, int mouseX, int mouseY, TransitLine line) {
@@ -1023,10 +943,7 @@ public final class TransitLineScreen extends Screen implements ParentBackdrop {
         TravelMode mode = LinePlanner.rideMode(kind);
         RoutePreferences policy = LinePlanner.ridePreferences(kind, RoutePreferenceStore.preferences());
         // The very network the planner will ride this line on, asked of the same class that answers the planner: a line whose marks are switched off is judged without them, and an imported line whose own track is known is judged on that track. Building a network here was how such a line came out red on a railway it plainly runs along.
-        RoadNetwork network = RideRoads.of(
-                RailTrackStore.forRouting(mode, policy, true),
-                RailTrackStore.forRouting(mode, policy, false),
-                MtrTransit::marksEnabled, MtrTransit::trackOf).forLine(line);
+        RoadNetwork network = RailTrackStore.forRouting(mode, policy);
         // One workspace for the whole line, kept across frames: the first pair pays for building the graph every pair is read from, and the workspace holds it for the rest.
         rideWorkspace = new RoadRouter.Workspace(network);
         rideMode = mode;
@@ -1036,19 +953,12 @@ public final class TransitLineScreen extends Screen implements ParentBackdrop {
         planSomeGaps();
     }
 
-    /**
-     * What the verdicts were worked out for: the line as it stands, and the world under it.
-     * The line's own shape is the obvious half, and its flags are in it because turning one changes the answer. The world half was there before and did not work: it used the merged network's segment count and revision, and a merged network is a copy, so its revision described the copy's numbering rather than the world's edits. Moving a rail, changing a class to rail or marking a street one-way therefore left a red mark standing on a line just repaired.
-     * What is named instead is each thing that can move the answer, from its own source: the hand-drawn network's revision, the one-way, closure and storey counters its revision deliberately ignores, the rail layer version and the MTR track version.
-     */
     private String rideSignature(TransitLine line) {
         if (line == null) {
             return "";
         }
         StringBuilder signature = new StringBuilder();
         signature.append(line.id()).append(line.kind().name());
-        // Whether the line rides its own marks decides which roads the pairs are judged on, so a switch that changed the answer has to judge them again.
-        signature.append(MtrTransit.marksEnabled(line) ? "+marks" : "-marks");
         for (LineStop stop : line.stops()) {
             signature.append('|').append(stop.x()).append(',').append(stop.z());
         }
@@ -1056,8 +966,7 @@ public final class TransitLineScreen extends Screen implements ParentBackdrop {
                 .append(':').append(RoadSegment.directionChanges())
                 .append(':').append(RoadSegment.closureChanges())
                 .append(':').append(RoadSegment.layerChanges())
-                .append(':').append(RailTrackStore.layerVersion())
-                .append(':').append(MtrTransit.tracksVersion());
+                .append(':').append(RailTrackStore.layerVersion());
         return signature.toString();
     }
 
@@ -1103,19 +1012,6 @@ public final class TransitLineScreen extends Screen implements ParentBackdrop {
             }
         }
         return false;
-    }
-
-    /**
-     * Whether the pointer is on the marks switch at the right end of the given row. The whole row height and a little more than the box is wide, because a control that has to be hit exactly feels broken. row is the row's index within the column.
-     */
-    private boolean marksToggleAt(double mouseX, double mouseY, TransitLine line, int row) {
-        if (!readOnly(line)) {
-            return false;
-        }
-        int x = linesX + columnW - TOGGLE_WIDTH - 1;
-        int y = listY + (row - lineScroll) * ROW_HEIGHT;
-        return mouseX >= x - 2 && mouseX < x + TOGGLE_WIDTH
-                && mouseY >= y && mouseY < y + ROW_HEIGHT - 1;
     }
 
     /**
@@ -1181,11 +1077,6 @@ public final class TransitLineScreen extends Screen implements ParentBackdrop {
         int lineRow = rowAt(mouseX, mouseY, linesX, lines.size(), lineScroll);
         if (lineRow >= 0) {
             TransitLine clicked = lines.get(lineRow);
-            // The switch at the row's right end, before the row itself: a press on it is about that line's track, and a press anywhere else on the row is about which line is on screen. The two are told apart by position, exactly as the stop controls are.
-            if (readOnly(clicked) && marksToggleAt(mouseX, mouseY, clicked, lineRow)) {
-                toggleMarks(clicked);
-                return true;
-            }
             commitName();
             commitColour();
             selectedId = clicked.id();

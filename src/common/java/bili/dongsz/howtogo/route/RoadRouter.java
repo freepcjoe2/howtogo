@@ -1686,14 +1686,12 @@ public final class RoadRouter {
      * A driver will go sixty blocks out of their way to avoid a right-angled junction; a walker twelve; a ride is on a track it does not steer, so a turn costs nothing.
      */
     private static final double WALK_TURN_BLOCKS = 12.0;
-    private static final double DRIVE_TURN_BLOCKS = 60.0;
     private static final double TRANSIT_TURN_BLOCKS = 0.0;
 
     /** The turn weight for one mode, in blocks per ninety degrees. */
     private static double turnBlocks(TravelMode mode) {
         return switch (mode) {
             case WALK -> WALK_TURN_BLOCKS;
-            case DRIVE -> DRIVE_TURN_BLOCKS;
             case TRANSIT -> TRANSIT_TURN_BLOCKS;
         };
     }

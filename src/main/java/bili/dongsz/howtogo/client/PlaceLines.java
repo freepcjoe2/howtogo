@@ -28,11 +28,6 @@ public final class PlaceLines {
                 byId.putIfAbsent(line.id(), line);
             }
         }
-        for (TransitLine line : MtrTransit.lines()) {
-            if (line != null && line.callsAt(x, z)) {
-                byId.putIfAbsent(line.id(), line);
-            }
-        }
         return List.copyOf(byId.values());
     }
 }

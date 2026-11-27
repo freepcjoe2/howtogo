@@ -125,10 +125,7 @@ public final class SelfTest {
         long places = network.nodes().stream().filter(node -> node.type() == RoadNode.Type.POI).count();
         String detail = "nodes=" + network.nodeCount() + " segments=" + network.segmentCount()
                 + " places=" + places + " stops=" + stops.size() + " lines=" + lines.size()
-                + " rail=" + RailTrackStore.segments().size() + " mtr=" + MtrTransit.lines().size()
-                + " mtrRails=" + MtrTransit.rememberedRails()
-                + " roadweaver=" + RoadWeaverLayer.segments().size() + "/"
-                + RoadWeaverLayer.structures().size()
+                + " rail=" + RailTrackStore.segments().size()
                 + " mode=" + Navigation.mode().id() + " boardOnly="
                 + RoutePreferenceStore.transitBoardOnly() + " debug=" + RoadConfig.debugLog();
         boolean ok = network.segmentCount() == 0 || network.nodeCount() > 0;
@@ -144,8 +141,6 @@ public final class SelfTest {
         Map<String, RoadNetwork> layers = new LinkedHashMap<>();
         layers.put("own", network);
         layers.put("rail", RailTrackStore.network());
-        layers.put("mtr", MtrTransit.railLayer());
-        layers.put("rw", RoadWeaverLayer.drawnNetwork());
         int segments = 0;
         int strokes = 0;
         int jumps = 0;
@@ -191,10 +186,7 @@ public final class SelfTest {
             TravelMode mode = LinePlanner.rideMode(line.kind());
             RoutePreferences policy = LinePlanner.ridePreferences(line.kind(),
                     RoutePreferenceStore.preferences());
-            RoadNetwork ride = RideRoads.of(
-                    RailTrackStore.forRouting(mode, policy, true),
-                    RailTrackStore.forRouting(mode, policy, false),
-                    MtrTransit::marksEnabled, MtrTransit::trackOf).forLine(line);
+            RoadNetwork ride = RailTrackStore.forRouting(mode, policy);
             RoadRouter.Workspace workspace = new RoadRouter.Workspace(ride);
             int connected = 0;
             int separate = 0;
@@ -227,11 +219,7 @@ public final class SelfTest {
         StringBuilder detail = new StringBuilder();
         // The networks a ride is planned on, built once for the whole check: each is a copy of the world with the machine-read layers folded in. Rebuilding them per line would make a whole-railway reading cost its size times the lines checked.
         RoutePreferences preferences = RoutePreferenceStore.preferences();
-        boolean ownTracksOnly = MtrTransit.everyLineRidesItsOwnTrack(lines);
-        RoadNetwork marked = RailTrackStore.forRouting(TravelMode.TRANSIT, preferences, true);
-        RoadNetwork plain = ownTracksOnly ? marked
-                : RailTrackStore.forRouting(TravelMode.TRANSIT, preferences, false);
-        RideRoads roads = RideRoads.of(marked, plain, MtrTransit::marksEnabled, MtrTransit::trackOf);
+        RideRoads roads = RideRoads.of(RailTrackStore.forRouting(TravelMode.TRANSIT, preferences));
         for (TransitLine line : lines) {
             if (tried >= MAX_LINES_CHECKED) {
                 detail.append(" | ...");
@@ -286,14 +274,14 @@ public final class SelfTest {
             }
             roadPairs++;
             List<RouteOption> plans = RouteAlternatives.roads(network, probe[0], probe[1], probe[2],
-                    probe[3], "alternatives", TravelMode.DRIVE, preferences);
+                    probe[3], "alternatives", TravelMode.WALK, preferences);
             roadPlans += plans.size();
             String fault = planFault(plans);
             if (fault == null && plans.isEmpty()) {
                 Route single = RoadRouter.findRoute(network, probe[0], probe[1], probe[2], probe[3],
-                        "alternatives", TravelMode.DRIVE, preferences);
+                        "alternatives", TravelMode.WALK, preferences);
                 if (single.isPresent()) {
-                    fault = "a drive exists but no plan was offered";
+                    fault = "a walk route exists but no plan was offered";
                 }
             }
             if (fault != null) {
@@ -306,11 +294,7 @@ public final class SelfTest {
         int linePairs = 0;
         int linePlans = 0;
         if (!lines.isEmpty()) {
-            boolean ownTracksOnly = MtrTransit.everyLineRidesItsOwnTrack(lines);
-            RoadNetwork marked = RailTrackStore.forRouting(TravelMode.TRANSIT, preferences, true);
-            RoadNetwork plain = ownTracksOnly ? marked
-                    : RailTrackStore.forRouting(TravelMode.TRANSIT, preferences, false);
-            RideRoads roads = RideRoads.of(marked, plain, MtrTransit::marksEnabled, MtrTransit::trackOf);
+            RideRoads roads = RideRoads.of(RailTrackStore.forRouting(TravelMode.TRANSIT, preferences));
             for (TransitLine line : lines) {
                 if (line.stopCount() < 2 || linePairs >= MAX_ALTERNATIVE_PROBES) {
                     continue;
@@ -567,7 +551,7 @@ public final class SelfTest {
         RoadNode last = nodes.get(nodes.size() - 1);
         StringBuilder detail = new StringBuilder();
         boolean ok = true;
-        for (TravelMode mode : new TravelMode[]{TravelMode.WALK, TravelMode.DRIVE}) {
+        for (TravelMode mode : new TravelMode[]{TravelMode.WALK}) {
             Route route = RoadRouter.findRoute(probe, first.x(), first.z(), last.x(), last.z(),
                     "self test", mode, RoutePreferences.DEFAULTS);
             if (detail.length() > 0) {
@@ -765,10 +749,8 @@ public final class SelfTest {
                     PlaceSources.ROADWEAVER, "minecraft:village_plains"));
             // The five source ids are a file-format contract: a renamed source would leave every note it ever wrote behind as an unlinked record. The sources live in this same package, so the comparison needs no import and no class to construct.
             boolean idsPinned = PlaceSources.MANUAL.equals(PoiDestinationSource.ID)
-                    && PlaceSources.MTR.equals(MtrStationSource.ID)
                     && PlaceSources.XAERO.equals(XaeroWaypointSource.ID)
-                    && PlaceSources.CREATE.equals(CreateStationSource.ID)
-                    && PlaceSources.ROADWEAVER.equals(RoadWeaverStructureSource.ID);
+                    && PlaceSources.CREATE.equals(CreateStationSource.ID);
 
             // Only the player's own places may be deleted; an unknown id is an addon's and is automatic like every other source that is not the road network.
             boolean delete = manualKey.isManual()
