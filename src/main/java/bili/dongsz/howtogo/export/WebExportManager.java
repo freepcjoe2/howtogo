@@ -3,6 +3,7 @@ package bili.dongsz.howtogo.export;
 import bili.dongsz.howtogo.HowToGo;
 import bili.dongsz.howtogo.road.RoadNetwork;
 import bili.dongsz.howtogo.road.RoadNode;
+import bili.dongsz.howtogo.road.RoadSegment;
 import bili.dongsz.howtogo.road.RoadStorage;
 import bili.dongsz.howtogo.sync.RoadSyncCodec;
 import bili.dongsz.howtogo.sync.RoadSyncConfig;
@@ -131,11 +132,21 @@ public final class WebExportManager {
         boolean enabled = RoadSyncConfig.webExportEnabled();
         String endpoint = RoadSyncConfig.webExportEndpointUrl();
         String shownEndpoint = endpoint.isBlank() ? "(unset)" : endpoint;
+        String boundsDesc = RoadSyncConfig.webExportBoundsEnabled()
+                ? RegionLandscapeRenderer.BlockBounds.of(
+                        RoadSyncConfig.webExportBoundsMinX(), RoadSyncConfig.webExportBoundsMaxX(),
+                        RoadSyncConfig.webExportBoundsMinZ(), RoadSyncConfig.webExportBoundsMaxZ()).signature()
+                : "off";
+        String nearRoadsDesc = RoadSyncConfig.webExportOnlyRegionsNearRoads()
+                ? ("pad=" + RoadSyncConfig.webExportRoadTilePaddingRegions())
+                : "off";
         source.sendSuccess(() -> Component.literal(String.format(
-                "[HowToGo] web-export: %s | endpoint=%s | interval=%dm | running=%s",
+                "[HowToGo] web-export: %s | endpoint=%s | interval=%dm | bounds=%s | nearRoads=%s | running=%s",
                 enabled ? "enabled" : "disabled",
                 shownEndpoint,
                 RoadSyncConfig.webExportIntervalMinutes(),
+                boundsDesc,
+                nearRoadsDesc,
                 EXPORT_RUNNING.get())), false);
         RunSummary summary = lastSummary;
         if (summary != null) {
@@ -224,8 +235,19 @@ public final class WebExportManager {
                     level.dimensionType().hasCeiling()));
         }
 
+        boolean exportLandscape = RoadSyncConfig.webExportLandscape();
+        boolean exportRoads = RoadSyncConfig.webExportRoads();
+        boolean onlyNearRoads = RoadSyncConfig.webExportOnlyRegionsNearRoads();
         Map<String, RoadSyncServer.ExportedRoadData> roadSnapshots =
-                RoadSyncConfig.webExportRoads() ? RoadSyncServer.snapshotRoadsForExport() : Map.of();
+                (exportRoads || onlyNearRoads) ? RoadSyncServer.snapshotRoadsForExport() : Map.of();
+
+        RegionLandscapeRenderer.BlockBounds bounds = RoadSyncConfig.webExportBoundsEnabled()
+                ? RegionLandscapeRenderer.BlockBounds.of(
+                        RoadSyncConfig.webExportBoundsMinX(),
+                        RoadSyncConfig.webExportBoundsMaxX(),
+                        RoadSyncConfig.webExportBoundsMinZ(),
+                        RoadSyncConfig.webExportBoundsMaxZ())
+                : null;
 
         return new ExportJobInput(
                 forceFull,
@@ -237,9 +259,12 @@ public final class WebExportManager {
                 RoadSyncConfig.webExportAuthToken(),
                 RoadSyncConfig.webExportAllowInsecureHttp(),
                 RoadSyncConfig.webExportRequestTimeoutSeconds(),
-                RoadSyncConfig.webExportLandscape(),
-                RoadSyncConfig.webExportRoads(),
+                exportLandscape,
+                exportRoads,
                 RoadSyncConfig.webExportMaxTileRadiusRegions(),
+                bounds,
+                onlyNearRoads,
+                RoadSyncConfig.webExportRoadTilePaddingRegions(),
                 RoadSyncServer.serverDirectory().resolve(STATE_FILENAME),
                 notifyPlayerUuid);
     }
@@ -259,9 +284,10 @@ public final class WebExportManager {
                 return;
             }
 
+            String boundsSig = buildFilterSignature(job);
             WebExportState state = job.forceFull
-                    ? WebExportState.fresh(uploader.baseUrl())
-                    : WebExportState.load(job.stateFile, uploader.baseUrl());
+                    ? WebExportState.fresh(uploader.baseUrl(), boundsSig)
+                    : WebExportState.load(job.stateFile, uploader.baseUrl(), boundsSig);
             Function<String, RegionLandscapeRenderer.BlockSurface> blockResolver =
                     RegionLandscapeRenderer.registryResolver();
 
@@ -274,19 +300,31 @@ public final class WebExportManager {
                 dimManifest.put("id", target.dimensionId);
                 dimManifest.put("slug", target.slug);
 
+                RoadSyncServer.ExportedRoadData roadData = job.roadSnapshots.get(target.dimensionId);
+                RoadNetwork filteredNetwork = null;
+                if (roadData != null) {
+                    RoadNetwork parsed = RoadStorage.parseJson(
+                            new String(roadData.rawBytes(), StandardCharsets.UTF_8));
+                    filteredNetwork = filterNetworkByBounds(parsed, job.bounds);
+                }
+
                 if (job.exportLandscape) {
+                    Set<String> allowedRegions = job.onlyRegionsNearRoads
+                            ? regionsNearNetwork(filteredNetwork, job.roadTilePaddingRegions)
+                            : null;
                     LandscapeResult landscape = exportLandscapeForDimension(
-                            target, dimState, uploader, blockResolver, job.maxTileRadiusRegions, job.forceFull);
+                            target, dimState, uploader, blockResolver,
+                            job.maxTileRadiusRegions, job.bounds, allowedRegions, job.forceFull);
                     uploadedTiles += landscape.uploadedCount;
                     skippedTiles += landscape.skippedCount;
                     dimManifest.put("landscape", landscape.toManifestMap(target.slug));
                 }
 
                 if (job.exportRoads) {
-                    RoadSyncServer.ExportedRoadData roadData = job.roadSnapshots.get(target.dimensionId);
-                    if (roadData != null) {
+                    if (filteredNetwork != null) {
                         RoadExportResult roadResult = exportRoadsForDimension(
-                                target, roadData, dimState, uploader, job.worldName, job.exportStartMs, job.forceFull);
+                                target, filteredNetwork, dimState, uploader,
+                                job.worldName, job.exportStartMs, job.forceFull);
                         if (roadResult.uploaded) {
                             uploadedRoads++;
                         }
@@ -308,6 +346,14 @@ public final class WebExportManager {
             manifest.put("worldName", job.worldName);
             manifest.put("tileSize", RegionLandscapeRenderer.TILE_SIZE);
             manifest.put("blocksPerPixel", 1);
+            if (job.bounds != null) {
+                Map<String, Integer> boundsMap = new LinkedHashMap<>();
+                boundsMap.put("minX", job.bounds.minX());
+                boundsMap.put("maxX", job.bounds.maxX());
+                boundsMap.put("minZ", job.bounds.minZ());
+                boundsMap.put("maxZ", job.bounds.maxZ());
+                manifest.put("bounds", boundsMap);
+            }
             manifest.put("dimensions", manifestDimensions);
 
             byte[] manifestBytes = GSON.toJson(manifest).getBytes(StandardCharsets.UTF_8);
@@ -343,9 +389,11 @@ public final class WebExportManager {
             WebExportUploader uploader,
             Function<String, RegionLandscapeRenderer.BlockSurface> blockResolver,
             int maxTileRadius,
+            RegionLandscapeRenderer.BlockBounds bounds,
+            Set<String> allowedRegions,
             boolean forceFull) throws IOException, InterruptedException {
 
-        List<RegionFileRef> regions = scanRegionFiles(target.regionDir, maxTileRadius);
+        List<RegionFileRef> regions = scanRegionFiles(target.regionDir, maxTileRadius, bounds, allowedRegions);
         List<ManifestTile> tiles = new ArrayList<>(regions.size());
         Set<String> presentKeys = new HashSet<>(regions.size());
         int uploaded = 0;
@@ -368,7 +416,7 @@ public final class WebExportManager {
             }
 
             RegionLandscapeRenderer.RenderedTile rendered = RegionLandscapeRenderer.renderRegion(
-                    ref.path, ref.rx, ref.rz, target.hasCeiling, blockResolver);
+                    ref.path, ref.rx, ref.rz, target.hasCeiling, blockResolver, bounds);
             if (rendered == null) {
                 dimState.tiles.remove(key);
                 continue;
@@ -392,14 +440,13 @@ public final class WebExportManager {
 
     private static RoadExportResult exportRoadsForDimension(
             DimensionTarget target,
-            RoadSyncServer.ExportedRoadData roadData,
+            RoadNetwork network,
             WebExportState.DimensionState dimState,
             WebExportUploader uploader,
             String worldName,
             long exportStartMs,
             boolean forceFull) throws IOException, InterruptedException {
 
-        RoadNetwork network = RoadStorage.parseJson(new String(roadData.rawBytes(), StandardCharsets.UTF_8));
         List<RoadMapSnapshot.Place> poiPlaces = extractPoiPlaces(network);
         RoadMapSnapshot snapshot = RoadMapSnapshot.of(
                 worldName, target.dimensionId, network, Map.of(), List.of(), RoadMapSnapshot.DARK_THEME, poiPlaces);
@@ -412,7 +459,99 @@ public final class WebExportManager {
             dimState.roadsSha256 = snapshotSha;
             uploaded = true;
         }
-        return new RoadExportResult(snapshotSha, snapshotBytes.length, roadData.nodeCount(), roadData.segmentCount(), uploaded);
+        return new RoadExportResult(snapshotSha, snapshotBytes.length, network.nodeCount(), network.segmentCount(), uploaded);
+    }
+
+    private static String buildFilterSignature(ExportJobInput job) {
+        return (job.bounds != null ? job.bounds.signature() : "")
+                + "|near=" + job.onlyRegionsNearRoads
+                + "|pad=" + job.roadTilePaddingRegions
+                + "|rad=" + job.maxTileRadiusRegions;
+    }
+
+    /**
+     * Returns a deep-copied subset of source containing only segments and POIs intersecting bounds
+     * (plus endpoint nodes of kept segments). Returns source unchanged when bounds is null.
+     */
+    public static RoadNetwork filterNetworkByBounds(RoadNetwork source, RegionLandscapeRenderer.BlockBounds bounds) {
+        if (source == null || bounds == null) {
+            return source;
+        }
+        RoadNetwork filtered = new RoadNetwork();
+        Set<Integer> keepNodeIds = new HashSet<>();
+
+        for (RoadSegment seg : source.segments()) {
+            boolean inside = false;
+            int n = seg.vertexCount();
+            for (int i = 0; i < n; i++) {
+                if (bounds.contains(seg.x(i), seg.z(i))) {
+                    inside = true;
+                    break;
+                }
+            }
+            if (!inside && seg.fromNode() != RoadSegment.NO_NODE) {
+                RoadNode from = source.node(seg.fromNode());
+                if (from != null && bounds.contains(from.x(), from.z())) {
+                    inside = true;
+                }
+            }
+            if (!inside && seg.toNode() != RoadSegment.NO_NODE) {
+                RoadNode to = source.node(seg.toNode());
+                if (to != null && bounds.contains(to.x(), to.z())) {
+                    inside = true;
+                }
+            }
+            if (!inside) {
+                continue;
+            }
+            filtered.putSegment(seg.copy());
+            if (seg.fromNode() != RoadSegment.NO_NODE) {
+                keepNodeIds.add(seg.fromNode());
+            }
+            if (seg.toNode() != RoadSegment.NO_NODE) {
+                keepNodeIds.add(seg.toNode());
+            }
+        }
+
+        for (RoadNode node : source.nodes()) {
+            if (keepNodeIds.contains(node.id())
+                    || (node.type() == RoadNode.Type.POI && bounds.contains(node.x(), node.z()))) {
+                filtered.putNode(node.copy());
+            }
+        }
+        return filtered;
+    }
+
+    /**
+     * Collects "rx,rz" region tile keys touched by any segment vertex or node in network, expanded
+     * by paddingRegions in both X and Z.
+     */
+    public static Set<String> regionsNearNetwork(RoadNetwork network, int paddingRegions) {
+        if (network == null) {
+            return Set.of();
+        }
+        int pad = Math.max(0, paddingRegions);
+        Set<String> allowed = new HashSet<>();
+        for (RoadNode node : network.nodes()) {
+            addRegionWithPadding(allowed, node.x(), node.z(), pad);
+        }
+        for (RoadSegment seg : network.segments()) {
+            int n = seg.vertexCount();
+            for (int i = 0; i < n; i++) {
+                addRegionWithPadding(allowed, seg.x(i), seg.z(i), pad);
+            }
+        }
+        return allowed;
+    }
+
+    private static void addRegionWithPadding(Set<String> target, int wx, int wz, int pad) {
+        int baseRx = Math.floorDiv(wx, RegionLandscapeRenderer.TILE_SIZE);
+        int baseRz = Math.floorDiv(wz, RegionLandscapeRenderer.TILE_SIZE);
+        for (int drx = -pad; drx <= pad; drx++) {
+            for (int drz = -pad; drz <= pad; drz++) {
+                target.add(WebExportState.tileKey(baseRx + drx, baseRz + drz));
+            }
+        }
     }
 
     private static List<RoadMapSnapshot.Place> extractPoiPlaces(RoadNetwork network) {
@@ -437,7 +576,9 @@ public final class WebExportManager {
         return places;
     }
 
-    private static List<RegionFileRef> scanRegionFiles(Path regionDir, int maxTileRadius) {
+    private static List<RegionFileRef> scanRegionFiles(Path regionDir, int maxTileRadius,
+                                                       RegionLandscapeRenderer.BlockBounds bounds,
+                                                       Set<String> allowedRegions) {
         if (regionDir == null || !Files.isDirectory(regionDir)) {
             return List.of();
         }
@@ -455,6 +596,12 @@ public final class WebExportManager {
                     int rx = Integer.parseInt(m.group(1));
                     int rz = Integer.parseInt(m.group(2));
                     if (maxTileRadius > 0 && Math.max(Math.abs(rx), Math.abs(rz)) > maxTileRadius) {
+                        continue;
+                    }
+                    if (bounds != null && !bounds.intersectsRegion(rx, rz)) {
+                        continue;
+                    }
+                    if (allowedRegions != null && !allowedRegions.contains(WebExportState.tileKey(rx, rz))) {
                         continue;
                     }
                     refs.add(new RegionFileRef(rx, rz, path));
@@ -556,6 +703,9 @@ public final class WebExportManager {
             boolean exportLandscape,
             boolean exportRoads,
             int maxTileRadiusRegions,
+            RegionLandscapeRenderer.BlockBounds bounds,
+            boolean onlyRegionsNearRoads,
+            int roadTilePaddingRegions,
             Path stateFile,
             UUID notifyPlayerUuid) {
     }

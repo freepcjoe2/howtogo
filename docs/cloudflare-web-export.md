@@ -42,6 +42,17 @@ Start the server once to generate `[web_export]` in `config/howtogo-common.toml`
   # Optional region radius limit around (0,0), e.g. 16 = [-8192..8703]; 0 = unlimited
   max_tile_radius_regions = 0
 
+  # Partial-map bounding box filter (clips landscape pixels + filters roads/POIs)
+  bounds_enabled = false
+  bounds_min_x = -2048
+  bounds_max_x = 2048
+  bounds_min_z = -2048
+  bounds_max_z = 2048
+
+  # Partial-map road-proximity filter (only export tiles touching/near drawn roads)
+  only_regions_near_roads = false
+  road_tile_padding_regions = 1
+
   # Per-request HTTP timeout (seconds)
   request_timeout_seconds = 30
 

@@ -25,6 +25,7 @@ public final class WebExportState {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
 
     public String endpointUrl = "";
+    public String boundsSignature = "";
     public long lastExportEpochMs;
     public Map<String, DimensionState> dimensions = new LinkedHashMap<>();
 
@@ -70,7 +71,17 @@ public final class WebExportState {
      * previous run, returns a fresh state so all tiles and roads are uploaded to the new target.
      */
     public static WebExportState load(Path file, String normalizedEndpointUrl) {
-        WebExportState empty = fresh(normalizedEndpointUrl);
+        return load(file, normalizedEndpointUrl, "");
+    }
+
+    /**
+     * Loads cached export state from disk. If the normalized endpoint URL or configured bounds
+     * signature has changed since the previous run, returns a fresh state so all affected tiles
+     * and roads are re-rendered and uploaded.
+     */
+    public static WebExportState load(Path file, String normalizedEndpointUrl, String boundsSignature) {
+        String normBounds = boundsSignature == null ? "" : boundsSignature;
+        WebExportState empty = fresh(normalizedEndpointUrl, normBounds);
         if (file == null || !Files.isRegularFile(file)) {
             return empty;
         }
@@ -79,8 +90,10 @@ public final class WebExportState {
             if (loaded == null) {
                 return empty;
             }
-            if (!Objects.equals(loaded.endpointUrl, normalizedEndpointUrl)) {
-                HowToGo.LOGGER.info("[HowToGo] web-export | endpoint changed; resetting incremental state");
+            String loadedBounds = loaded.boundsSignature == null ? "" : loaded.boundsSignature;
+            if (!Objects.equals(loaded.endpointUrl, normalizedEndpointUrl)
+                    || !Objects.equals(loadedBounds, normBounds)) {
+                HowToGo.LOGGER.info("[HowToGo] web-export | endpoint or area filter changed; resetting incremental state");
                 return empty;
             }
             if (loaded.dimensions == null) {
@@ -94,8 +107,13 @@ public final class WebExportState {
     }
 
     public static WebExportState fresh(String normalizedEndpointUrl) {
+        return fresh(normalizedEndpointUrl, "");
+    }
+
+    public static WebExportState fresh(String normalizedEndpointUrl, String boundsSignature) {
         WebExportState state = new WebExportState();
         state.endpointUrl = normalizedEndpointUrl == null ? "" : normalizedEndpointUrl;
+        state.boundsSignature = boundsSignature == null ? "" : boundsSignature;
         return state;
     }
 

@@ -30,6 +30,13 @@ public final class RoadSyncConfig {
     private static final ForgeConfigSpec.BooleanValue WEB_EXPORT_LANDSCAPE;
     private static final ForgeConfigSpec.BooleanValue WEB_EXPORT_ROADS;
     private static final ForgeConfigSpec.IntValue WEB_EXPORT_MAX_TILE_RADIUS_REGIONS;
+    private static final ForgeConfigSpec.BooleanValue WEB_EXPORT_BOUNDS_ENABLED;
+    private static final ForgeConfigSpec.IntValue WEB_EXPORT_BOUNDS_MIN_X;
+    private static final ForgeConfigSpec.IntValue WEB_EXPORT_BOUNDS_MAX_X;
+    private static final ForgeConfigSpec.IntValue WEB_EXPORT_BOUNDS_MIN_Z;
+    private static final ForgeConfigSpec.IntValue WEB_EXPORT_BOUNDS_MAX_Z;
+    private static final ForgeConfigSpec.BooleanValue WEB_EXPORT_ONLY_REGIONS_NEAR_ROADS;
+    private static final ForgeConfigSpec.IntValue WEB_EXPORT_ROAD_TILE_PADDING_REGIONS;
     private static final ForgeConfigSpec.IntValue WEB_EXPORT_REQUEST_TIMEOUT_SECONDS;
     private static final ForgeConfigSpec.IntValue WEB_EXPORT_COMMAND_PERMISSION_LEVEL;
 
@@ -101,6 +108,34 @@ public final class RoadSyncConfig {
         WEB_EXPORT_MAX_TILE_RADIUS_REGIONS = builder
                 .comment("Maximum region radius |rx|, |rz| from origin to export (0 = unlimited).")
                 .defineInRange("max_tile_radius_regions", 0, 0, 512);
+
+        WEB_EXPORT_BOUNDS_ENABLED = builder
+                .comment("If true, only export landscape pixels, road segments, and POIs inside [bounds_min_x..bounds_max_x, bounds_min_z..bounds_max_z].")
+                .define("bounds_enabled", false);
+
+        WEB_EXPORT_BOUNDS_MIN_X = builder
+                .comment("Minimum world X block coordinate included when bounds_enabled = true.")
+                .defineInRange("bounds_min_x", -2048, -30_000_000, 30_000_000);
+
+        WEB_EXPORT_BOUNDS_MAX_X = builder
+                .comment("Maximum world X block coordinate included when bounds_enabled = true.")
+                .defineInRange("bounds_max_x", 2048, -30_000_000, 30_000_000);
+
+        WEB_EXPORT_BOUNDS_MIN_Z = builder
+                .comment("Minimum world Z block coordinate included when bounds_enabled = true.")
+                .defineInRange("bounds_min_z", -2048, -30_000_000, 30_000_000);
+
+        WEB_EXPORT_BOUNDS_MAX_Z = builder
+                .comment("Maximum world Z block coordinate included when bounds_enabled = true.")
+                .defineInRange("bounds_max_z", 2048, -30_000_000, 30_000_000);
+
+        WEB_EXPORT_ONLY_REGIONS_NEAR_ROADS = builder
+                .comment("If true, only export landscape region tiles that contain (or lie within road_tile_padding_regions of) drawn HowToGo roads/POIs.")
+                .define("only_regions_near_roads", false);
+
+        WEB_EXPORT_ROAD_TILE_PADDING_REGIONS = builder
+                .comment("Number of extra 512x512 region tiles around roads/POIs to include when only_regions_near_roads = true.")
+                .defineInRange("road_tile_padding_regions", 1, 0, 16);
 
         WEB_EXPORT_REQUEST_TIMEOUT_SECONDS = builder
                 .comment("HTTP request timeout in seconds for each tile/manifest upload.")
@@ -177,6 +212,34 @@ public final class RoadSyncConfig {
 
     public static int webExportMaxTileRadiusRegions() {
         return WEB_EXPORT_MAX_TILE_RADIUS_REGIONS.get();
+    }
+
+    public static boolean webExportBoundsEnabled() {
+        return WEB_EXPORT_BOUNDS_ENABLED.get();
+    }
+
+    public static int webExportBoundsMinX() {
+        return WEB_EXPORT_BOUNDS_MIN_X.get();
+    }
+
+    public static int webExportBoundsMaxX() {
+        return WEB_EXPORT_BOUNDS_MAX_X.get();
+    }
+
+    public static int webExportBoundsMinZ() {
+        return WEB_EXPORT_BOUNDS_MIN_Z.get();
+    }
+
+    public static int webExportBoundsMaxZ() {
+        return WEB_EXPORT_BOUNDS_MAX_Z.get();
+    }
+
+    public static boolean webExportOnlyRegionsNearRoads() {
+        return WEB_EXPORT_ONLY_REGIONS_NEAR_ROADS.get();
+    }
+
+    public static int webExportRoadTilePaddingRegions() {
+        return WEB_EXPORT_ROAD_TILE_PADDING_REGIONS.get();
     }
 
     public static int webExportRequestTimeoutSeconds() {

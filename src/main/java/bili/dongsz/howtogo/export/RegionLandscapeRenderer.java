@@ -57,6 +57,31 @@ public final class RegionLandscapeRenderer {
     public record RenderedTile(int rx, int rz, int populatedChunks, byte[] pngBytes, String sha256) {
     }
 
+    /** Inclusive world block bounding box (XZ) for partial-map exports. */
+    public record BlockBounds(int minX, int maxX, int minZ, int maxZ) {
+        public static BlockBounds of(int x1, int x2, int z1, int z2) {
+            return new BlockBounds(
+                    Math.min(x1, x2), Math.max(x1, x2),
+                    Math.min(z1, z2), Math.max(z1, z2));
+        }
+
+        public boolean contains(int wx, int wz) {
+            return wx >= minX && wx <= maxX && wz >= minZ && wz <= maxZ;
+        }
+
+        public boolean intersectsRegion(int rx, int rz) {
+            int minRx = Math.floorDiv(minX, TILE_SIZE);
+            int maxRx = Math.floorDiv(maxX, TILE_SIZE);
+            int minRz = Math.floorDiv(minZ, TILE_SIZE);
+            int maxRz = Math.floorDiv(maxZ, TILE_SIZE);
+            return rx >= minRx && rx <= maxRx && rz >= minRz && rz <= maxRz;
+        }
+
+        public String signature() {
+            return minX + "," + maxX + "," + minZ + "," + maxZ;
+        }
+    }
+
     /**
      * Builds a cached block-id -> BlockSurface resolver backed by BuiltInRegistries.BLOCK.
      * Safe to reuse across an export run.
@@ -92,7 +117,20 @@ public final class RegionLandscapeRenderer {
      */
     public static RenderedTile renderRegion(Path mcaPath, int rx, int rz, boolean hasCeiling,
                                             Function<String, BlockSurface> blockResolver) throws IOException {
+        return renderRegion(mcaPath, rx, rz, hasCeiling, blockResolver, null);
+    }
+
+    /**
+     * Renders one Anvil region file (r.<rx>.<rz>.mca) into a 512x512 RGBA PNG, optionally
+     * masking pixels outside bounds to transparent (alpha = 0). Returns null if no visible pixels remain.
+     */
+    public static RenderedTile renderRegion(Path mcaPath, int rx, int rz, boolean hasCeiling,
+                                            Function<String, BlockSurface> blockResolver,
+                                            BlockBounds bounds) throws IOException {
         if (mcaPath == null || !Files.isRegularFile(mcaPath)) {
+            return null;
+        }
+        if (bounds != null && !bounds.intersectsRegion(rx, rz)) {
             return null;
         }
         Function<String, BlockSurface> resolver = blockResolver != null ? blockResolver : registryResolver();
@@ -147,14 +185,22 @@ public final class RegionLandscapeRenderer {
             return null;
         }
 
+        int worldX0 = rx * TILE_SIZE;
+        int worldZ0 = rz * TILE_SIZE;
+        int visiblePixels = 0;
         byte[] rgba = new byte[TILE_SIZE * TILE_SIZE * 4];
         for (int pz = 0; pz < TILE_SIZE; pz++) {
             int rowBase = pz * TILE_SIZE;
+            int wz = worldZ0 + pz;
             for (int px = 0; px < TILE_SIZE; px++) {
                 int idx = rowBase + px;
                 if (!populated[idx]) {
                     continue;
                 }
+                if (bounds != null && !bounds.contains(worldX0 + px, wz)) {
+                    continue;
+                }
+                visiblePixels++;
                 int rgb = surfaceRgb[idx];
                 int depth = waterDepth[idx];
                 int mod;
@@ -177,6 +223,10 @@ public final class RegionLandscapeRenderer {
                 rgba[out + 2] = (byte) ((rgb & 0xFF) * mod / 255);
                 rgba[out + 3] = (byte) 0xFF;
             }
+        }
+
+        if (visiblePixels == 0) {
+            return null;
         }
 
         byte[] png = PngEncoder.encodeRgba(TILE_SIZE, TILE_SIZE, rgba);
