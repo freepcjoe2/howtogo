@@ -105,11 +105,12 @@ final class MapFilterPanel {
 
     private static List<RoadClass> roadList() {
         return List.of(RoadClass.HIGHWAY, RoadClass.ROAD, RoadClass.PATH, RoadClass.WATER,
-                RoadClass.RAIL, RoadClass.ICE);
+                RoadClass.RAIL, RoadClass.ICE, RoadClass.AIR);
     }
 
     private static List<PlaceKind> placeList() {
-        return List.of(PlaceKind.SHOP, PlaceKind.STATION, PlaceKind.PLACE, PlaceKind.RESOURCE);
+        return List.of(PlaceKind.SHOP, PlaceKind.STATION, PlaceKind.PLACE, PlaceKind.RESOURCE,
+                PlaceKind.AIRPORT);
     }
 
     private static int grid(List<Toggle> boxes, Font font, List<String> labels,

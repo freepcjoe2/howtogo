@@ -64,7 +64,7 @@ public final class RoadSyncConfig {
 
         builder.pop();
 
-        builder.comment("Scheduled HTTPS push of landscape region PNG tiles and road networks to an external website (e.g., Cloudflare Worker + R2).")
+        builder.comment("Scheduled HTTPS push of landscape region PNG tiles and road networks to an external website (e.g., Cloudflare Worker + D1).")
                 .push("web_export");
 
         WEB_EXPORT_ENABLED = builder

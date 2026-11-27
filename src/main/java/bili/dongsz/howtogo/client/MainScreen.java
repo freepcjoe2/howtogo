@@ -986,6 +986,7 @@ public final class MainScreen extends Screen {
             case RAIL -> 1.3;
             case WATER -> 2.6;
             case ICE -> 2.0;
+            case AIR -> 2.2;
         };
     }
 

@@ -10,7 +10,8 @@ public enum RoadClass {
     PATH(0xFFC8A24A, 3.0),
     RAIL(0xFFFFA028, 4.0),
     WATER(0xFF2F6FE0, 6.0),
-    ICE(0xFF9FE4FF, 5.0);
+    ICE(0xFF9FE4FF, 5.0),
+    AIR(0xFFA78BFA, 5.0);
 
     private static final RoadClass[] VALUES = values();
 

@@ -2,7 +2,7 @@
 
 > **Shareable API Page / 可直接分享或托管的 API 文档页:** Open [docs/web-export-api.html](web-export-api.html) in any browser (zero external dependencies; can also be deployed straight to Cloudflare Pages).
 
-HowToGo includes a dedicated-server-safe **HTTPS Web Exporter** (`[web_export]` in `config/howtogo-common.toml`). Every **2 hours** by default (`interval_minutes = 120`), the Forge 1.20.1 server incrementally renders changed world chunks into `512×512` transparent PNG landscape tiles (1 pixel = 1 block) and packages your server road network JSON, pushing only modified files over **HTTPS** to your website backend (such as a **Cloudflare Worker + Workers KV**).
+HowToGo includes a dedicated-server-safe **HTTPS Web Exporter** (`[web_export]` in `config/howtogo-common.toml`). Every **2 hours** by default (`interval_minutes = 120`), the Forge 1.20.1 server incrementally renders changed world chunks into `512×512` transparent PNG landscape tiles (1 pixel = 1 block) and packages your server road network JSON, pushing only modified files over **HTTPS** to your website backend (such as a **Cloudflare Worker + D1**).
 
 ---
 
@@ -133,13 +133,29 @@ All requests use `PUT` with TLS (`https://`) and these headers:
 
 ---
 
-## 3. Ready-to-Use Cloudflare Worker + Workers KV Example
+## 3. Ready-to-Use Cloudflare Worker + D1 Example
 
-> **Workers KV Notes**: KV supports values up to `25 MiB` (each `512×512` tile PNG is typically `15–120 KB`) and keys up to `512` bytes. Because HowToGo skips unchanged `.mca` regions using `web_export_state.json`, regular 2-hour syncs only write modified regions + `manifest.json`.
+> **Cloudflare D1 Notes**: D1's free tier includes **100,000 row writes/day** and **5,000,000 row reads/day**, making it well suited for full-world initial region uploads as well as incremental 2-hour syncs. Each `512×512` tile PNG is typically `15–120 KB`, well below D1's `2 MB` max row/BLOB limit. Because HowToGo caches hashes in `web_export_state.json`, regular syncs only write modified regions, changed `roads.json`, and `manifest.json`.
 
-### Create KV Namespace & `wrangler.toml`
+### Create D1 Database, `schema.sql`, & `wrangler.toml`
+
+Create `schema.sql`:
+```sql
+CREATE TABLE IF NOT EXISTS howtogo_objects (
+  key TEXT PRIMARY KEY,
+  content_type TEXT NOT NULL,
+  sha256 TEXT NOT NULL DEFAULT '',
+  body BLOB NOT NULL,
+  bytes INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+```
+
+Create the D1 database, initialize the table, and configure your secret token:
 ```bash
-npx wrangler kv namespace create HOWTOGO_KV
+npx wrangler d1 create howtogo-map
+# Paste the returned database_id into wrangler.toml below, then apply schema.sql:
+npx wrangler d1 execute howtogo-map --remote --file=schema.sql
 npx wrangler secret put HOWTOGO_TOKEN
 ```
 
@@ -148,15 +164,17 @@ name = "howtogo-map-sync"
 main = "worker.js"
 compatibility_date = "2025-01-01"
 
-[[kv_namespaces]]
-binding = "HOWTOGO_KV"
-id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+[[d1_databases]]
+binding = "HOWTOGO_DB"
+database_name = "howtogo-map"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
 ```
 
 ### `worker.js`
 ```js
 const INGEST_PREFIX = "/api/howtogo/v1/";
 const PUBLIC_PREFIX = "/map/";
+const MAX_D1_ROW_BYTES = 1_900_000; // Leave headroom under D1's 2,000,000-byte row/BLOB limit
 
 // Matches manifest.json, dimensions/<slug>/roads.json, dimensions/<slug>/tiles/<rx>/<rz>.png
 const VALID_KEY_RE =
@@ -184,18 +202,26 @@ export default {
       }
 
       const body = await request.arrayBuffer();
+      if (body.byteLength > MAX_D1_ROW_BYTES) {
+        return json({ error: "Payload Too Large for D1 (max ~2 MB per row)" }, 413);
+      }
       const contentType =
         request.headers.get("Content-Type") ||
         (key.endsWith(".png") ? "image/png" : "application/json; charset=utf-8");
       const sha256 = request.headers.get("X-HowToGo-Sha256") || "";
 
-      await env.HOWTOGO_KV.put(key, body, {
-        metadata: {
-          contentType,
-          sha256,
-          updatedAt: Date.now(),
-        },
-      });
+      await env.HOWTOGO_DB.prepare(
+        `INSERT INTO howtogo_objects (key, content_type, sha256, body, bytes, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET
+           content_type = excluded.content_type,
+           sha256 = excluded.sha256,
+           body = excluded.body,
+           bytes = excluded.bytes,
+           updated_at = excluded.updated_at`
+      )
+        .bind(key, contentType, sha256, new Uint8Array(body), body.byteLength, Date.now())
+        .run();
 
       return json({ ok: true, key, sha256, bytes: body.byteLength }, 200);
     }
@@ -210,13 +236,17 @@ export default {
         return new Response("Not Found", { status: 404, headers: corsHeaders() });
       }
 
-      const { value, metadata } = await env.HOWTOGO_KV.getWithMetadata(key, "arrayBuffer");
-      if (value === null) {
+      const isHead = request.method === "HEAD";
+      const sql = isHead
+        ? "SELECT content_type, sha256 FROM howtogo_objects WHERE key = ?"
+        : "SELECT content_type, sha256, body FROM howtogo_objects WHERE key = ?";
+      const row = await env.HOWTOGO_DB.prepare(sql).bind(key).first();
+      if (!row) {
         return new Response("Not Found", { status: 404, headers: corsHeaders() });
       }
 
       const contentType =
-        metadata?.contentType ||
+        row.content_type ||
         (key.endsWith(".png") ? "image/png" : "application/json; charset=utf-8");
       const cacheControl = key.endsWith(".png")
         ? (url.searchParams.has("v") ? "public, max-age=86400, immutable" : "public, max-age=7200")
@@ -226,15 +256,21 @@ export default {
       headers.set("Content-Type", contentType);
       headers.set("Cache-Control", cacheControl);
 
-      if (metadata?.sha256) {
-        const etag = `"${metadata.sha256}"`;
+      if (row.sha256) {
+        const etag = `"${row.sha256}"`;
         headers.set("ETag", etag);
         if (request.headers.get("If-None-Match") === etag) {
           return new Response(null, { status: 304, headers });
         }
       }
 
-      return new Response(request.method === "HEAD" ? null : value, {
+      const payload = isHead
+        ? null
+        : row.body instanceof Uint8Array
+          ? row.body
+          : new Uint8Array(row.body);
+
+      return new Response(payload, {
         status: 200,
         headers,
       });

@@ -30,7 +30,8 @@ public enum TravelMode {
     TRANSIT("transit", 12.0, Map.of(
             RoadClass.RAIL, 8.0,
             RoadClass.WATER, 8.0,
-            RoadClass.ICE, 40.0));
+            RoadClass.ICE, 40.0,
+            RoadClass.AIR, 25.0));
 
     private static final TravelMode[] VALUES = values();
 

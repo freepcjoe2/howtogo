@@ -4,7 +4,9 @@ import bili.dongsz.howtogo.HowToGo;
 import bili.dongsz.howtogo.RoadConfig;
 import bili.dongsz.howtogo.road.RoadClass;
 import bili.dongsz.howtogo.road.RoadNetwork;
+import bili.dongsz.howtogo.road.RoadNode;
 import bili.dongsz.howtogo.road.RoadSegment;
+import bili.dongsz.howtogo.transit.LineDirection;
 import bili.dongsz.howtogo.transit.LineStop;
 import bili.dongsz.howtogo.transit.TransitLine;
 
@@ -89,6 +91,7 @@ public final class LinePlanner {
      * at the station they are beside, not at one across the fields.
      */
     private static final double MAX_WALK_TO_BOARD = 256.0;
+    private static final double MAX_AIR_WALK_TO_BOARD = Double.POSITIVE_INFINITY;
 
     /**
      * How far a stop may be from the destination and still count as the place to get off, in blocks: a
@@ -97,6 +100,7 @@ public final class LinePlanner {
      * the roads, or across the field where there are none, as walking's ends always are.
      */
     private static final double MAX_WALK_TO_ALIGHT = 1024.0;
+    private static final double MAX_AIR_WALK_TO_ALIGHT = Double.POSITIVE_INFINITY;
 
     /**
      * How long the straight hop drawn when the walking router finds no road route at all may be, in
@@ -105,6 +109,9 @@ public final class LinePlanner {
      * refused with it.
      */
     private static final double LONGEST_STRAIGHT_WALK = 256.0;
+    private static final double MAX_AIR_STRAIGHT_WALK = Double.POSITIVE_INFINITY;
+    private static final double MAX_AIR_MIXED_WALK_RADIUS = 2048.0;
+    private static final int MAX_AIR_CANDIDATES = 4;
 
     /**
      * How near a destination has to be for walking to be the whole answer, in blocks. Not the alighting
@@ -248,9 +255,9 @@ public final class LinePlanner {
      * expensive part is the rides, each a road route cached in Links, so a second search reuses every
      * ride the first planned; that is what makes several plans cost less than several plans' worth.
      */
-    private record Context(List<Node> nodes, Map<Long, Integer> byPosition, Map<String, Route> cache,
-                           double serviceWait, String destinationName, RoutePreferences preferences,
-                           RoadRouter.Workspace workspace, Links links) {
+    private record Context(List<Node> nodes, boolean[] airStop, Map<Long, Integer> byPosition,
+                           Map<String, Route> cache, double serviceWait, String destinationName,
+                           RoutePreferences preferences, RoadRouter.Workspace workspace, Links links) {
     }
     private record Journey(Trip trip, Set<TransitLine> lines) {
 
@@ -300,9 +307,21 @@ public final class LinePlanner {
      */
     private static Context prepare(RideRoads roads, List<TransitLine> lines, String destinationName,
                                    RoutePreferences preferences, double goalX, double goalZ) {
-        List<Node> nodes = buildNodes(lines);
+        List<TransitLine> effective = withImplicitAirLines(roads, lines);
+        List<Node> nodes = buildNodes(effective);
         if (nodes.isEmpty()) {
+            HowToGo.diagnostic("[HowToGo] public transport: no stops from {} explicit + implicit line(s)",
+                    effective.size());
             return null;
+        }
+        boolean[] airStop = new boolean[nodes.size()];
+        for (int i = 0; i < nodes.size(); i++) {
+            for (int[] call : nodes.get(i).calls()) {
+                if (effective.get(call[0]).kind() == RoadClass.AIR) {
+                    airStop[i] = true;
+                    break;
+                }
+            }
         }
         Map<Long, Integer> byPosition = positions(nodes);
         Map<String, Route> cache = new HashMap<>();
@@ -316,9 +335,9 @@ public final class LinePlanner {
 
         // The graph is worked out a stop at a time as the search reaches it; building all of it first is what
         // a whole-network reading made unaffordable.
-        Links links = new Links(roads, lines, nodes, byPosition, destinationName, preferences, wait,
-                workspace, mixed, walkRoads, goalX, goalZ);
-        return new Context(nodes, byPosition, cache, wait, destinationName, preferences, workspace,
+        Links links = new Links(roads, effective, nodes, airStop, byPosition, destinationName, preferences,
+                wait, workspace, mixed, walkRoads, goalX, goalZ);
+        return new Context(nodes, airStop, byPosition, cache, wait, destinationName, preferences, workspace,
                 links);
     }
 
@@ -489,6 +508,7 @@ public final class LinePlanner {
     private static Journey searchOnce(Context context, double startX, double startZ, double goalX,
                                       double goalZ, Weights weights) {
         List<Node> nodes = context.nodes();
+        boolean[] airStop = context.airStop();
         Map<Long, Integer> byPosition = context.byPosition();
         Map<String, Route> cache = context.cache();
         double wait = context.serviceWait();
@@ -516,12 +536,14 @@ public final class LinePlanner {
         // first ride.
         PriorityQueue<double[]> frontier =
                 new PriorityQueue<>(Comparator.comparingDouble(entry -> entry[0]));
-        for (int index : nearest(nodes, startX, startZ, MAX_WALK_TO_BOARD)) {
+        for (int index : nearest(nodes, airStop, startX, startZ, MAX_WALK_TO_BOARD,
+                MAX_AIR_WALK_TO_BOARD)) {
             // Boarded at the platform the line really calls at, not the stop's marked point; the walk
             // between the two is part of getting to the station, so it is walked like any other leg.
             double[] boardingAt = links.anchor(index);
+            double straightLimit = airStop[index] ? MAX_AIR_STRAIGHT_WALK : LONGEST_STRAIGHT_WALK;
             Route walk = walk(workspace, startX, startZ, boardingAt[0], boardingAt[1],
-                    destinationName, preferences, cache);
+                    destinationName, preferences, cache, straightLimit);
             if (!walk.isPresent()) {
                 continue;
             }
@@ -537,7 +559,8 @@ public final class LinePlanner {
 
         // The stops a journey may finish at: the destination is not a graph node, so the cost of getting off
         // must be added before there is anything for the search to stop at.
-        List<Integer> alighting = nearest(nodes, goalX, goalZ, MAX_WALK_TO_ALIGHT);
+        List<Integer> alighting = nearest(nodes, airStop, goalX, goalZ, MAX_WALK_TO_ALIGHT,
+                MAX_AIR_WALK_TO_ALIGHT);
         boolean[] mayAlight = new boolean[count];
         for (int index : alighting) {
             mayAlight[index] = true;
@@ -568,8 +591,9 @@ public final class LinePlanner {
                 // to make. Asked only after a ride, because a journey that rides nothing is not public transport.
                 // From the platform the ride actually arrives at, not the stop's marked point: see anchor.
                 double[] alightingAt = links.anchor(stop);
+                double straightLimit = airStop[stop] ? MAX_AIR_STRAIGHT_WALK : LONGEST_STRAIGHT_WALK;
                 Route walk = walk(workspace, alightingAt[0], alightingAt[1], goalX, goalZ,
-                        destinationName, preferences, cache);
+                        destinationName, preferences, cache, straightLimit);
                 if (walk.isPresent()
                         && dist[current] + walk.estimatedSeconds() * weights.walking() < bestTotal) {
                     bestTotal = dist[current] + walk.estimatedSeconds() * weights.walking();
@@ -820,6 +844,7 @@ public final class LinePlanner {
         private final RideRoads roads;
         private final List<TransitLine> lines;
         private final List<Node> nodes;
+        private final boolean[] airStop;
         private final Map<Long, Integer> byPosition;
         private final String destinationName;
         private final RoutePreferences preferences;
@@ -849,13 +874,14 @@ public final class LinePlanner {
         private int mixedUnplanned;
         private int transferUnplanned;
 
-        Links(RideRoads roads, List<TransitLine> lines, List<Node> nodes,
+        Links(RideRoads roads, List<TransitLine> lines, List<Node> nodes, boolean[] airStop,
               Map<Long, Integer> byPosition, String destinationName, RoutePreferences preferences,
               double wait, RoadRouter.Workspace walkWorkspace, boolean mixed, WalkRoads walkRoads,
               double goalX, double goalZ) {
             this.roads = roads;
             this.lines = lines;
             this.nodes = nodes;
+            this.airStop = airStop;
             this.byPosition = byPosition;
             this.destinationName = destinationName;
             this.preferences = preferences;
@@ -1010,6 +1036,10 @@ public final class LinePlanner {
                         double[] leftAt = anchor(target);
                         ride = RoadRouter.findRoute(workspace, boardedAt[0], boardedAt[1],
                                 leftAt[0], leftAt[1], destinationName, mode, ridePolicy);
+                        if (line.kind() == RoadClass.AIR && !ride.isPresent()) {
+                            ride = directAirFlight(boardedAt[0], boardedAt[1],
+                                    leftAt[0], leftAt[1], destinationName, line.label());
+                        }
                         if (ride.isPresent() && trackLength(ride) < MIN_RIDE_TRACK) {
                             // Nothing but the two hops onto and off the track: there is no riding in this
                             // leg, and calling it public transport would be a straight line between two
@@ -1136,6 +1166,9 @@ public final class LinePlanner {
         }
 
         private boolean nearRoad(int index) {
+            if (airStop[index]) {
+                return true;
+            }
             byte known = stopNearRoad[index];
             if (known != 0) {
                 return known == 1;
@@ -1179,7 +1212,9 @@ public final class LinePlanner {
             int cellZ = (int) Math.floor(node.at().z() / MIXED_WALK_CELL);
             List<Integer> found = new ArrayList<>();
             List<Double> score = new ArrayList<>();
+            boolean[] seen = new boolean[nodes.size()];
             double maxSq = MIXED_WALK_RADIUS * MIXED_WALK_RADIUS;
+            double airMaxSq = MAX_AIR_MIXED_WALK_RADIUS * MAX_AIR_MIXED_WALK_RADIUS;
             double interchangeSq = TRANSFER_RADIUS * TRANSFER_RADIUS;
             double hereToGoal = Math.hypot(node.at().x() - goalX, node.at().z() - goalZ);
             Set<Integer> mine = lineSets.get(index);
@@ -1191,29 +1226,16 @@ public final class LinePlanner {
                         continue;
                     }
                     for (int other : nearby) {
-                        if (other == index || interchange.contains(other)) {
-                            continue;
-                        }
-                        double dSq = apart(node, nodes.get(other));
-                        if (dSq > maxSq || dSq <= interchangeSq) {
-                            continue;
-                        }
-                        if (lineSets.get(other).equals(mine)
-                                || !java.util.Collections.disjoint(mine, lineSets.get(other))) {
-                            continue;
-                        }
-                        if (!nearRoad(other)) {
-                            continue;
-                        }
-                        double walk = Math.sqrt(dSq);
-                        double thereToGoal = Math.hypot(nodes.get(other).at().x() - goalX,
-                                nodes.get(other).at().z() - goalZ);
-                        // The walk's own length, less the distance it takes off the rest of the journey:
-                        // a stop that carries the rider onwards scores below the walk that reaches it, a
-                        // stop behind them scores the walk plus the ground it gave back.
-                        found.add(other);
-                        score.add(walk - (hereToGoal - thereToGoal));
+                        addMixedCandidate(index, node, other, maxSq, interchangeSq, hereToGoal,
+                                mine, interchange, seen, found, score);
                     }
+                }
+            }
+            // Airports sit outside tight city grids, so also scan long-range connections involving an air stop.
+            for (int other = 0; other < nodes.size(); other++) {
+                if (airStop[index] || airStop[other]) {
+                    addMixedCandidate(index, node, other, airMaxSq, interchangeSq, hereToGoal,
+                            mine, interchange, seen, found, score);
                 }
             }
             if (found.isEmpty()) {
@@ -1230,6 +1252,35 @@ public final class LinePlanner {
                 best.add(found.get(order.get(i)));
             }
             return best;
+        }
+
+        private void addMixedCandidate(int index, Node node, int other, double maxSq,
+                                       double interchangeSq, double hereToGoal, Set<Integer> mine,
+                                       List<Integer> interchange, boolean[] seen,
+                                       List<Integer> found, List<Double> score) {
+            if (other == index || seen[other] || interchange.contains(other)) {
+                return;
+            }
+            double dSq = apart(node, nodes.get(other));
+            if (dSq > maxSq || dSq <= interchangeSq) {
+                return;
+            }
+            if (lineSets.get(other).equals(mine)
+                    || !java.util.Collections.disjoint(mine, lineSets.get(other))) {
+                return;
+            }
+            if (!nearRoad(other)) {
+                return;
+            }
+            double walk = Math.sqrt(dSq);
+            double thereToGoal = Math.hypot(nodes.get(other).at().x() - goalX,
+                    nodes.get(other).at().z() - goalZ);
+            // The walk's own length, less the distance it takes off the rest of the journey:
+            // a stop that carries the rider onwards scores below the walk that reaches it, a
+            // stop behind them scores the walk plus the ground it gave back.
+            seen[other] = true;
+            found.add(other);
+            score.add(walk - (hereToGoal - thereToGoal));
         }
 
         private double apart(Node a, Node b) {
@@ -1394,10 +1445,14 @@ public final class LinePlanner {
 
     private static Route walk(RoadRouter.Workspace workspace, double startX, double startZ,
                               double goalX, double goalZ, String destinationName,
-                              RoutePreferences preferences, Map<String, Route> cache) {
+                              RoutePreferences preferences, Map<String, Route> cache,
+                              double maxStraightWalk) {
         // Exact rather than rounded: a rounded key would answer with a route planned to another half a block
         // away, and the trip's geometry is built from the route's points.
-        String key = "T|" + startX + "," + startZ + "|" + goalX + "," + goalZ;
+        String limitKey = Double.isInfinite(maxStraightWalk)
+                ? "inf"
+                : String.valueOf(Math.round(maxStraightWalk));
+        String key = "T|" + startX + "," + startZ + "|" + goalX + "," + goalZ + "|" + limitKey;
         Route cached = cache.get(key);
         if (cached != null) {
             return cached;
@@ -1415,9 +1470,9 @@ public final class LinePlanner {
         // straight connector.
         if (!planned.isPresent()) {
             // The straight hop is walking off-road, and walking's first and last hop is always allowed. What
-            // bounds it is the longest hop a step across the field may be (LONGEST_STRAIGHT_WALK), not how
+            // bounds it is the longest hop a step across the field may be (maxStraightWalk), not how
             // far a stop may be: reaching a stop a kilometre away means a road that goes there.
-            if (straight > LONGEST_STRAIGHT_WALK) {
+            if (straight > maxStraightWalk) {
                 planned = Route.empty();
                 cache.put(key, planned);
                 return planned;
@@ -1453,6 +1508,23 @@ public final class LinePlanner {
         double tolerance = RoadConfig.onRoadTolerance(RoadClass.ROAD);
         builder.addPoint(x, z, tolerance, 0, null, false);
         builder.addPoint(x + 1.0E-3, z, tolerance, 0, null, false);
+        return builder.build();
+    }
+
+    private static Route directAirFlight(double startX, double startZ, double goalX, double goalZ,
+                                         String destinationName, String lineName) {
+        double dist = Math.hypot(goalX - startX, goalZ - startZ);
+        if (dist < MIN_RIDE_TRACK) {
+            return Route.empty();
+        }
+        Route.Builder builder = new Route.Builder();
+        builder.setDestinationName(destinationName);
+        builder.setTravelMode(TravelMode.TRANSIT);
+        builder.setOffRoadSpeedFactor(1.0);
+        double tolerance = RoadConfig.onRoadTolerance(RoadClass.AIR);
+        builder.addPoint(startX, startZ, tolerance, 0, lineName, false);
+        builder.addRoadLeg(dist, TravelMode.TRANSIT.speedOn(RoadClass.AIR), RoadClass.AIR);
+        builder.addPoint(goalX, goalZ, tolerance, 0, lineName, false);
         return builder.build();
     }
 
@@ -1512,6 +1584,199 @@ public final class LinePlanner {
         return false;
     }
 
+    /**
+     * Synthesizes implicit two-stop AIR transit lines from hand-drawn RoadClass.AIR segments so Transit
+     * mode can fly along drawn airways even when no explicit line was built in TransitLineScreen.
+     */
+    static List<TransitLine> withImplicitAirLines(RideRoads roads, List<TransitLine> lines) {
+        if (roads == null) {
+            return lines;
+        }
+        RoadNetwork network = roads.forWalks();
+        if (network == null) {
+            return lines;
+        }
+        Map<Integer, List<RoadSegment>> adj = new HashMap<>();
+        int airSegmentCount = 0;
+        for (RoadSegment segment : network.segmentsSnapshot()) {
+            if (segment.closed() || segment.roadClass() != RoadClass.AIR) {
+                continue;
+            }
+            int from = segment.fromNode();
+            int to = segment.toNode();
+            if (from == RoadSegment.NO_NODE || to == RoadSegment.NO_NODE || from == to
+                    || network.node(from) == null || network.node(to) == null) {
+                continue;
+            }
+            adj.computeIfAbsent(from, k -> new ArrayList<>()).add(segment);
+            adj.computeIfAbsent(to, k -> new ArrayList<>()).add(segment);
+            airSegmentCount++;
+        }
+        if (airSegmentCount == 0) {
+            return lines;
+        }
+
+        List<RoadNode> pois = new ArrayList<>();
+        for (RoadNode node : network.nodesSnapshot()) {
+            if (node.type() == RoadNode.Type.POI) {
+                pois.add(node);
+            }
+        }
+        java.util.Set<Integer> stopNodes = new java.util.HashSet<>();
+        for (Map.Entry<Integer, List<RoadSegment>> entry : adj.entrySet()) {
+            RoadNode node = network.node(entry.getKey());
+            if (entry.getValue().size() != 2 || isAirTerminalNode(node, pois)) {
+                stopNodes.add(entry.getKey());
+            }
+        }
+
+        java.util.Set<Integer> visited = new java.util.HashSet<>();
+        List<TransitLine> result = new ArrayList<>(lines);
+        for (int startId : stopNodes) {
+            for (RoadSegment firstSeg : adj.getOrDefault(startId, List.of())) {
+                if (!visited.contains(firstSeg.id())) {
+                    addImplicitAirChain(network, pois, adj, stopNodes, visited, lines, result,
+                            startId, firstSeg);
+                }
+            }
+        }
+        // Fallback for pure closed AIR loops with no POI or branch nodes.
+        for (Map.Entry<Integer, List<RoadSegment>> entry : adj.entrySet()) {
+            for (RoadSegment firstSeg : entry.getValue()) {
+                if (!visited.contains(firstSeg.id())) {
+                    addImplicitAirChain(network, pois, adj, stopNodes, visited, lines, result,
+                            entry.getKey(), firstSeg);
+                }
+            }
+        }
+        return result;
+    }
+
+    private static boolean isAirTerminalNode(RoadNode node, List<RoadNode> pois) {
+        if (node == null) {
+            return false;
+        }
+        if (node.type() == RoadNode.Type.POI) {
+            return true;
+        }
+        for (RoadNode poi : pois) {
+            if (node.distSq(poi.x(), poi.z()) <= 9.0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void addImplicitAirChain(RoadNetwork network, List<RoadNode> pois,
+                                            Map<Integer, List<RoadSegment>> adj,
+                                            java.util.Set<Integer> stopNodes,
+                                            java.util.Set<Integer> visited,
+                                            List<TransitLine> explicitLines,
+                                            List<TransitLine> out,
+                                            int startId, RoadSegment firstSeg) {
+        visited.add(firstSeg.id());
+        int prevId = startId;
+        RoadSegment currentSeg = firstSeg;
+        boolean forwardOk = currentSeg.allowsTravelFrom(prevId);
+        int nextId = currentSeg.fromNode() == prevId ? currentSeg.toNode() : currentSeg.fromNode();
+        boolean backwardOk = currentSeg.allowsTravelFrom(nextId);
+        String chainName = currentSeg.name();
+
+        while (!stopNodes.contains(nextId) && nextId != startId) {
+            RoadSegment nextSeg = null;
+            for (RoadSegment candidate : adj.getOrDefault(nextId, List.of())) {
+                if (candidate.id() != currentSeg.id() && !visited.contains(candidate.id())) {
+                    nextSeg = candidate;
+                    break;
+                }
+            }
+            if (nextSeg == null) {
+                break;
+            }
+            visited.add(nextSeg.id());
+            prevId = nextId;
+            currentSeg = nextSeg;
+            forwardOk &= currentSeg.allowsTravelFrom(prevId);
+            nextId = currentSeg.fromNode() == prevId ? currentSeg.toNode() : currentSeg.fromNode();
+            backwardOk &= currentSeg.allowsTravelFrom(nextId);
+            if ((chainName == null || chainName.isBlank()) && currentSeg.name() != null) {
+                chainName = currentSeg.name();
+            }
+        }
+
+        if (nextId == startId || (!forwardOk && !backwardOk)) {
+            return;
+        }
+        RoadNode startNode = network.node(startId);
+        RoadNode endNode = network.node(nextId);
+        if (startNode == null || endNode == null) {
+            return;
+        }
+        LineStop fromStop = airStopFor(startNode, pois);
+        LineStop toStop = airStopFor(endNode, pois);
+        LineDirection dir = LineDirection.TWO_WAY;
+        if (forwardOk && !backwardOk) {
+            dir = LineDirection.ONE_WAY;
+        } else if (!forwardOk && backwardOk) {
+            LineStop tmp = fromStop;
+            fromStop = toStop;
+            toStop = tmp;
+            dir = LineDirection.ONE_WAY;
+        }
+        if (hasExplicitAirPair(explicitLines, fromStop, toStop, dir)) {
+            return;
+        }
+        String label = chainName != null && !chainName.isBlank()
+                ? chainName
+                : fromStop.label() + " - " + toStop.label();
+        TransitLine synthetic = new TransitLine("__air_" + firstSeg.id(), label, RoadClass.AIR);
+        synthetic.addStop(fromStop);
+        synthetic.addStop(toStop);
+        synthetic.setDirection(dir);
+        out.add(synthetic);
+    }
+
+    private static LineStop airStopFor(RoadNode node, List<RoadNode> pois) {
+        RoadNode best = node.type() == RoadNode.Type.POI ? node : null;
+        if (best == null) {
+            double bestDistSq = 9.0;
+            for (RoadNode poi : pois) {
+                double dSq = node.distSq(poi.x(), poi.z());
+                if (dSq <= bestDistSq) {
+                    bestDistSq = dSq;
+                    best = poi;
+                }
+            }
+        }
+        RoadNode named = best != null ? best : node;
+        String label = named.name() != null && !named.name().isBlank()
+                ? named.name()
+                : "(" + node.x() + ", " + node.z() + ")";
+        return LineStop.ofPlace(named.id(), label, node.x(), node.z());
+    }
+
+    private static boolean hasExplicitAirPair(List<TransitLine> explicitLines, LineStop a, LineStop b,
+                                              LineDirection dir) {
+        for (TransitLine line : explicitLines) {
+            if (line.kind() != RoadClass.AIR) {
+                continue;
+            }
+            List<LineStop> stops = line.stops();
+            for (int i = 1; i < stops.size(); i++) {
+                LineStop prev = stops.get(i - 1);
+                LineStop cur = stops.get(i);
+                if (prev.samePlace(a) && cur.samePlace(b)) {
+                    return true;
+                }
+                if (dir == LineDirection.TWO_WAY && !line.oneWay()
+                        && prev.samePlace(b) && cur.samePlace(a)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private static List<Node> buildNodes(List<TransitLine> lines) {
         List<Node> nodes = new ArrayList<>();
         Map<Long, Integer> byPosition = new HashMap<>();
@@ -1547,27 +1812,54 @@ public final class LinePlanner {
     }
 
     /**
-     * The WALK_CANDIDATES nearest stops within reach blocks of a point. The reach is the caller's: how
-     * far a rider may be asked to walk to get on, and how far they may be asked to walk after getting off,
-     * are different questions -- see MAX_WALK_TO_BOARD and MAX_WALK_TO_ALIGHT.
+     * The WALK_CANDIDATES nearest stops within reach blocks of a point, plus up to MAX_AIR_CANDIDATES
+     * nearest air stops within airReach blocks so faraway airports are never crowded out by local stations.
      */
-    private static List<Integer> nearest(List<Node> nodes, double x, double z, double reach) {
+    private static List<Integer> nearest(List<Node> nodes, boolean[] airStop, double x, double z,
+                                         double reach, double airReach) {
         List<Integer> order = new ArrayList<>(nodes.size());
         for (int i = 0; i < nodes.size(); i++) {
             order.add(i);
         }
-        order.removeIf(i -> {
-            Node node = nodes.get(i);
-            double dx = node.at().x() - x;
-            double dz = node.at().z() - z;
-            return dx * dx + dz * dz > reach * reach;
-        });
         order.sort(Comparator.comparingDouble(i -> {
             Node node = nodes.get(i);
             double dx = node.at().x() - x;
             double dz = node.at().z() - z;
             return dx * dx + dz * dz;
         }));
-        return order.subList(0, Math.min(WALK_CANDIDATES, order.size()));
+        double reachSq = reach * reach;
+        double airMax = Math.max(reach, airReach);
+        double airReachSq = Double.isInfinite(airMax) ? Double.POSITIVE_INFINITY : airMax * airMax;
+        List<Integer> result = new ArrayList<>(WALK_CANDIDATES + MAX_AIR_CANDIDATES);
+        for (int i : order) {
+            if (result.size() >= WALK_CANDIDATES) {
+                break;
+            }
+            Node node = nodes.get(i);
+            double dx = node.at().x() - x;
+            double dz = node.at().z() - z;
+            if (dx * dx + dz * dz <= reachSq) {
+                result.add(i);
+            }
+        }
+        int airAdded = 0;
+        for (int i : order) {
+            if (airAdded >= MAX_AIR_CANDIDATES) {
+                break;
+            }
+            if (!airStop[i]) {
+                continue;
+            }
+            Node node = nodes.get(i);
+            double dx = node.at().x() - x;
+            double dz = node.at().z() - z;
+            if (dx * dx + dz * dz <= airReachSq) {
+                if (!result.contains(i)) {
+                    result.add(i);
+                }
+                airAdded++;
+            }
+        }
+        return result;
     }
 }

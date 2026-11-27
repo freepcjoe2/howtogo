@@ -183,7 +183,7 @@ public final class RoadConfig {
 
         builder.comment(
                         "The colour each kind of public transport line is drawn in.",
-                        "A line's kind is the road it runs on -- rail, water, ice or road -- and it is",
+                        "A line's kind is the road it runs on -- rail, water, ice, road or air -- and it is",
                         "the colour of the line itself and of the stop markers it owns on the world",
                         "map, not the colour of the track underneath it (that is road_colors above).",
                         "The same format as road_colors: \"#RRGGBB\" or \"#AARRGGBB\", and a value that",
@@ -378,7 +378,7 @@ public final class RoadConfig {
 
         AVOID_ROAD_CLASSES = builder.comment(
                         "Road classes to keep out of the route entirely, for player and vehicle alike.",
-                        "Valid ids: \"highway\", \"road\", \"path\", \"rail\", \"water\" and \"ice\";",
+                        "Valid ids: \"highway\", \"road\", \"path\", \"rail\", \"water\", \"ice\" and \"air\";",
                         "unknown entries are ignored. Empty by default.")
                 // Water is what the list exists for, so it is what the config UI offers to add.
                 .translation("howtogo.configuration.avoid_road_classes")
@@ -573,6 +573,7 @@ public final class RoadConfig {
             case RAIL -> 16.0;
             case WATER -> 32.0;
             case ICE -> 12.0;
+            case AIR -> 48.0;
         };
     }
 
@@ -617,6 +618,7 @@ public final class RoadConfig {
             case RAIL -> 0xFF8AB4FF;
             case WATER -> 0xFF3FA9F5;
             case ICE -> 0xFF9FE8FF;
+            case AIR -> 0xFFC4B5FD;
             default -> 0xFFB8E986;
         };
     }

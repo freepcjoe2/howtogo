@@ -1113,6 +1113,7 @@ public final class Navigation {
     private static final CallDistances TRANSIT_WATER = new CallDistances(100, 20);
     private static final CallDistances TRANSIT_RAIL = new CallDistances(300, 40);
     private static final CallDistances TRANSIT_ICE = new CallDistances(500, 60);
+    private static final CallDistances TRANSIT_AIR = new CallDistances(400, 50);
 
     private static final double TURN_LEAD_SECONDS = 12.0;
     private static final double TURN_LEAD_MIN_DISTANCE = 60.0;
@@ -1180,6 +1181,7 @@ public final class Navigation {
                 case WATER -> TRANSIT_WATER;
                 case RAIL -> TRANSIT_RAIL;
                 case ICE -> TRANSIT_ICE;
+                case AIR -> TRANSIT_AIR;
                 default -> null;
             };
         };
@@ -1817,8 +1819,13 @@ public final class Navigation {
         List<TransitLine> lines = TransitLineStore.get();
         stamp = stamp * 31 + System.identityHashCode(lines);
         for (TransitLine line : lines) {
+            stamp = stamp * 31 + line.kind().ordinal();
             stamp = stamp * 31 + line.stopCount();
             stamp = stamp * 31 + line.direction().ordinal();
+            for (LineStop stop : line.stops()) {
+                stamp = stamp * 31 + stop.x();
+                stamp = stamp * 31 + stop.z();
+            }
         }
         return stamp;
     }

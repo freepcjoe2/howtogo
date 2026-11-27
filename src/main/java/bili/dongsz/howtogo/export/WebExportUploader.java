@@ -8,7 +8,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 
 /**
- * HTTPS uploader targeting external static/object-backed websites (e.g. Cloudflare Worker + R2).
+ * HTTPS uploader targeting external static/object-backed websites (e.g. Cloudflare Worker + D1).
  * Uses Java 17's HttpClient with retries on transient 429/5xx/network errors and strict HTTPS
  * validation unless allowInsecureHttp is explicitly enabled for local testing.
  */

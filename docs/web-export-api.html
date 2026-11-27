@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>HowToGo Web Export API (v1) — Cloudflare Workers KV</title>
+  <title>HowToGo Web Export API (v1) — Cloudflare D1</title>
   <style>
     :root {
       --bg: #0d1117;
@@ -350,7 +350,7 @@
   <aside class="sidebar">
     <div class="brand">
       <h1>HowToGo API</h1>
-      <span class="pill">v1 · KV</span>
+      <span class="pill">v1 · D1</span>
     </div>
     <p class="subtitle">Minecraft 1.20.1 Forge · Landscape &amp; Roadmap HTTPS Sync</p>
     <button id="themeToggle" class="theme-btn" type="button">Switch to Light Theme</button>
@@ -371,8 +371,8 @@
       <a class="nav-link" href="#public-read">GET Map Assets</a>
     </div>
     <div class="nav-group">
-      <div class="nav-label">Cloudflare KV</div>
-      <a class="nav-link" href="#kv-worker">Worker + KV Code</a>
+      <div class="nav-label">Cloudflare D1</div>
+      <a class="nav-link" href="#d1-worker">Worker + D1 Code</a>
       <a class="nav-link" href="#frontend">Canvas Rendering</a>
       <a class="nav-link" href="#mc-config">Server Config</a>
     </div>
@@ -384,7 +384,7 @@
       <p>
         Push-based HTTPS API for publishing Minecraft world terrain tiles (<code>512×512</code> RGBA PNGs,
         <code>1 px = 1 block</code>) and HowToGo road networks from a <strong>Forge 1.20.1</strong> server
-        to a <strong>Cloudflare Worker + Workers KV</strong> website every 2 hours.
+        to a <strong>Cloudflare Worker + D1</strong> website every 2 hours.
       </p>
 
       <div class="flow">
@@ -399,9 +399,9 @@
           <p class="flow-desc">Uploads only changed PNG tiles &amp; <code>roads.json</code>, then commits <code>manifest.json</code>.</p>
         </div>
         <div class="flow-card">
-          <div class="flow-step">3. Cloudflare KV</div>
-          <div class="flow-title">Edge Storage</div>
-          <p class="flow-desc">Worker validates Bearer token and stores blobs + SHA-256 metadata in <code>HOWTOGO_KV</code>.</p>
+          <div class="flow-step">3. Cloudflare D1</div>
+          <div class="flow-title">SQLite Edge DB</div>
+          <p class="flow-desc">Worker validates Bearer token and stores BLOBs + SHA-256 metadata in <code>HOWTOGO_DB</code>.</p>
         </div>
         <div class="flow-card">
           <div class="flow-step">4. Website GET</div>
@@ -613,7 +613,7 @@
     <section id="public-read">
       <h3>Public Read Endpoints (Cloudflare Worker → Website)</h3>
       <p>
-        The Worker exposes the stored KV objects read-only under <code>/map/*</code> with CORS enabled,
+        The Worker exposes the stored D1 objects read-only under <code>/map/*</code> with CORS enabled,
         <code>ETag</code> validation (<code>304 Not Modified</code>), and appropriate cache headers:
       </p>
       <table>
@@ -638,20 +638,35 @@
       </table>
     </section>
 
-    <section id="kv-worker">
-      <h3>Cloudflare Workers KV Implementation</h3>
+    <section id="d1-worker">
+      <h3>Cloudflare Worker + D1 Implementation</h3>
 
       <div class="warn">
-        <strong>Why Workers KV fits well here:</strong> Each <code>512×512</code> PNG tile is typically <code>15–120 KB</code> and
-        <code>roads.json</code> is usually well under a few MB (KV max value size is <code>25 MiB</code>, key limit is <code>512 bytes</code>).
+        <strong>Why Cloudflare D1 fits well here:</strong> D1's free tier provides <code>100,000</code> row writes/day and
+        <code>5,000,000</code> row reads/day, so full-world initial tile uploads work without hitting daily KV write caps.
+        Each <code>512×512</code> PNG tile is typically <code>15–120 KB</code> (D1 max row/BLOB size is <code>2 MB</code>).
         Because the server exporter caches <code>.mca</code> timestamps and SHA-256 hashes, subsequent 2-hour syncs only
-        <code>PUT</code> changed regions and <code>manifest.json</code>, keeping daily KV write counts low.
+        <code>PUT</code> changed regions and <code>manifest.json</code>.
       </div>
 
-      <h4>1. Create KV namespace &amp; configure <code>wrangler.toml</code></h4>
+      <h4>1. Create D1 schema, database &amp; <code>wrangler.toml</code></h4>
+      <div class="code-wrap">
+        <div class="code-bar"><span>schema.sql</span><button class="copy-btn" type="button">Copy</button></div>
+        <pre>CREATE TABLE IF NOT EXISTS howtogo_objects (
+  key TEXT PRIMARY KEY,
+  content_type TEXT NOT NULL,
+  sha256 TEXT NOT NULL DEFAULT '',
+  body BLOB NOT NULL,
+  bytes INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);</pre>
+      </div>
+
       <div class="code-wrap">
         <div class="code-bar"><span>Shell commands</span><button class="copy-btn" type="button">Copy</button></div>
-        <pre>npx wrangler kv namespace create HOWTOGO_KV
+        <pre>npx wrangler d1 create howtogo-map
+# Put the returned database_id into wrangler.toml, then apply schema.sql:
+npx wrangler d1 execute howtogo-map --remote --file=schema.sql
 npx wrangler secret put HOWTOGO_TOKEN</pre>
       </div>
 
@@ -661,9 +676,10 @@ npx wrangler secret put HOWTOGO_TOKEN</pre>
 main = "worker.js"
 compatibility_date = "2025-01-01"
 
-[[kv_namespaces]]
-binding = "HOWTOGO_KV"
-id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"</pre>
+[[d1_databases]]
+binding = "HOWTOGO_DB"
+database_name = "howtogo-map"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"</pre>
       </div>
 
       <h4>2. Worker script (<code>worker.js</code>)</h4>
@@ -671,6 +687,7 @@ id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"</pre>
         <div class="code-bar"><span>worker.js</span><button class="copy-btn" type="button">Copy</button></div>
         <pre>const INGEST_PREFIX = "/api/howtogo/v1/";
 const PUBLIC_PREFIX = "/map/";
+const MAX_D1_ROW_BYTES = 1_900_000;
 
 // Matches manifest.json, dimensions/&lt;slug&gt;/roads.json, dimensions/&lt;slug&gt;/tiles/&lt;rx&gt;/&lt;rz&gt;.png
 const VALID_KEY_RE =
@@ -699,25 +716,33 @@ export default {
       }
 
       const body = await request.arrayBuffer();
+      if (body.byteLength &gt; MAX_D1_ROW_BYTES) {
+        return json({ error: "Payload Too Large for D1 (max ~2 MB per row)" }, 413);
+      }
       const contentType =
         request.headers.get("Content-Type") ||
         (key.endsWith(".png") ? "image/png" : "application/json; charset=utf-8");
       const sha256 = request.headers.get("X-HowToGo-Sha256") || "";
 
-      await env.HOWTOGO_KV.put(key, body, {
-        metadata: {
-          contentType,
-          sha256,
-          updatedAt: Date.now(),
-        },
-      });
+      await env.HOWTOGO_DB.prepare(
+        `INSERT INTO howtogo_objects (key, content_type, sha256, body, bytes, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET
+           content_type = excluded.content_type,
+           sha256 = excluded.sha256,
+           body = excluded.body,
+           bytes = excluded.bytes,
+           updated_at = excluded.updated_at`
+      )
+        .bind(key, contentType, sha256, new Uint8Array(body), body.byteLength, Date.now())
+        .run();
 
       return json({ ok: true, key, sha256, bytes: body.byteLength }, 200);
     }
 
     // 2) Public read endpoint for your website frontend (GET / HEAD)
     if (url.pathname.startsWith(PUBLIC_PREFIX)) {
-      if (request.method !== "GET" && request.method !== "HEAD") {
+      if (request.method !== "GET" &amp;&amp; request.method !== "HEAD") {
         return json({ error: "Method Not Allowed" }, 405);
       }
 
@@ -726,13 +751,17 @@ export default {
         return new Response("Not Found", { status: 404, headers: corsHeaders() });
       }
 
-      const { value, metadata } = await env.HOWTOGO_KV.getWithMetadata(key, "arrayBuffer");
-      if (value === null) {
+      const isHead = request.method === "HEAD";
+      const sql = isHead
+        ? "SELECT content_type, sha256 FROM howtogo_objects WHERE key = ?"
+        : "SELECT content_type, sha256, body FROM howtogo_objects WHERE key = ?";
+      const row = await env.HOWTOGO_DB.prepare(sql).bind(key).first();
+      if (!row) {
         return new Response("Not Found", { status: 404, headers: corsHeaders() });
       }
 
       const contentType =
-        metadata?.contentType ||
+        row.content_type ||
         (key.endsWith(".png") ? "image/png" : "application/json; charset=utf-8");
       const cacheControl = key.endsWith(".png")
         ? (url.searchParams.has("v") ? "public, max-age=86400, immutable" : "public, max-age=7200")
@@ -742,15 +771,21 @@ export default {
       headers.set("Content-Type", contentType);
       headers.set("Cache-Control", cacheControl);
 
-      if (metadata?.sha256) {
-        const etag = `"${metadata.sha256}"`;
+      if (row.sha256) {
+        const etag = `"${row.sha256}"`;
         headers.set("ETag", etag);
         if (request.headers.get("If-None-Match") === etag) {
           return new Response(null, { status: 304, headers });
         }
       }
 
-      return new Response(request.method === "HEAD" ? null : value, {
+      const payload = isHead
+        ? null
+        : row.body instanceof Uint8Array
+          ? row.body
+          : new Uint8Array(row.body);
+
+      return new Response(payload, {
         status: 200,
         headers,
       });

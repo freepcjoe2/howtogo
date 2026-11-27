@@ -440,10 +440,8 @@ public final class DestinationScreen extends Screen {
         // with n = 6; keeping the two-control divisor here pushed the voice chip past the panel's
         // right edge, which is the same mistake that once put the ice chip off the side.
         preferenceButtonWidth = Math.max(30, (rowW - preferenceCaption - gap * 2) / 3);
-        // Six chips need six gaps, not two: one after the caption and five between them. Dividing by
-        // six while reserving only two gaps pushed the last chip past the panel's right edge, which
-        // is what put the ice toggle off the side of the screen.
-        classButtonWidth = Math.max(24, (rowW - font.width(avoidCaption()) - gap * 6) / 6);
+        int classCount = RoadClass.values().length;
+        classButtonWidth = Math.max(20, (rowW - font.width(avoidCaption()) - gap * classCount) / classCount);
     }
 
     /**

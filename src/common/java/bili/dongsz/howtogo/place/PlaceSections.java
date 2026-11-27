@@ -59,7 +59,7 @@ public final class PlaceSections {
         }
         return switch (kind) {
             case PLACE -> PLACE_SECTIONS;
-            case STATION -> STATION_SECTIONS;
+            case STATION, AIRPORT -> STATION_SECTIONS;
             case SHOP -> SHOP_SECTIONS;
             case RESOURCE -> RESOURCE_SECTIONS;
         };

@@ -18,7 +18,7 @@ public final class TransitLine {
      * The kinds of line a player may build, in the order offered. Highway and path are left out: they are the same road at a different width, and a line on a footpath would only ever be walked.
      */
     private static final List<RoadClass> KINDS = List.of(
-            RoadClass.RAIL, RoadClass.WATER, RoadClass.ICE);
+            RoadClass.RAIL, RoadClass.WATER, RoadClass.ICE, RoadClass.AIR);
 
     private final String id;
     private final List<LineStop> stops = new ArrayList<>();

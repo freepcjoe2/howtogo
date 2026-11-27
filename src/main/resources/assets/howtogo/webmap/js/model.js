@@ -31,7 +31,7 @@
   const THEMES = ['light', 'dark'];
   const DEFAULT_THEME = 'dark';
 
-  /** What the six class ids mean on screen, and the colours the mod already uses. */
+  /** What the class ids mean on screen, and the colours the mod already uses. */
   const DEFAULT_CLASSES = [
     {id: 'HIGHWAY', color: '#3FA9F5', width: 7.0},
     {id: 'ROAD', color: '#3FD07A', width: 5.0},
@@ -39,6 +39,7 @@
     {id: 'RAIL', color: '#FFA028', width: 4.0},
     {id: 'WATER', color: '#2F6FE0', width: 6.0},
     {id: 'ICE', color: '#9FE4FF', width: 5.0},
+    {id: 'AIR', color: '#A78BFA', width: 5.0},
   ];
 
   const UNKNOWN_COLOR = '#888888';
@@ -49,7 +50,7 @@
    * renderer paints thicker roads later, which class reads as being on top at a
    * crossing. Keep the two ideas in step: a highway should win both.
    */
-  const ROAD_CLASS_RANK = {HIGHWAY: 0, ROAD: 1, RAIL: 2, WATER: 3, ICE: 4, PATH: 5};
+  const ROAD_CLASS_RANK = {HIGHWAY: 0, AIR: 1, ROAD: 2, RAIL: 3, WATER: 4, ICE: 5, PATH: 6};
 
   const CLASS_LABELS = {
     HIGHWAY: '高速公路',
@@ -58,18 +59,20 @@
     RAIL: '铁路',
     WATER: '水路',
     ICE: '冰道',
+    AIR: '航线',
   };
 
   const NODE_TYPES = ['JUNCTION', 'ENDPOINT', 'POI'];
   const NODE_TYPE_LABELS = {JUNCTION: '路口', ENDPOINT: '端点', POI: '地点'};
 
-  const PLACE_KINDS = ['PLACE', 'RESOURCE', 'SHOP', 'STATION'];
-  const PLACE_KIND_LABELS = {PLACE: '地点', RESOURCE: '资源', SHOP: '商店', STATION: '车站'};
+  const PLACE_KINDS = ['PLACE', 'RESOURCE', 'SHOP', 'STATION', 'AIRPORT'];
+  const PLACE_KIND_LABELS = {PLACE: '地点', RESOURCE: '资源', SHOP: '商店', STATION: '车站', AIRPORT: '机场'};
   const PLACE_KIND_COLORS = {
     PLACE: '#F2C14E',
     RESOURCE: '#7ED957',
     SHOP: '#FF7AC8',
     STATION: '#6FD3FF',
+    AIRPORT: '#C4B5FD',
   };
   const PLACE_COLOR_FALLBACK = '#DDDDDD';
 

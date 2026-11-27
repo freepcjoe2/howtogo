@@ -320,7 +320,7 @@ public final class PlaceDetailScreen extends Screen implements ParentBackdrop {
 
     /** Whether this kind of place shows the lines calling at it. */
     private boolean showsLines() {
-        return place.kind() == PlaceKind.STATION;
+        return place.kind().isTransitStop();
     }
 
 

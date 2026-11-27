@@ -51,7 +51,7 @@ public final class RoadNameScreen extends Screen implements ParentBackdrop {
                     RoadDirection direction);
     }
 
-    private static final int FIELD_WIDTH = 190;
+    private static final int FIELD_WIDTH = 245;
     private static final int FIELD_HEIGHT = 18;
     private static final int PANEL_PAD = 5;
     private static final int TITLE_HEIGHT = 12;

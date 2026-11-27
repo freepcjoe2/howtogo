@@ -980,6 +980,11 @@ public final class TransitLineScreen extends Screen implements ParentBackdrop {
         int judged = 0;
         while (rideCursor < rideable.length && judged < RIDE_PLANS_PER_FRAME) {
             int i = rideCursor++;
+            if (rideLine.kind() == RoadClass.AIR) {
+                rideable[i] = RIDE_OK;
+                judged++;
+                continue;
+            }
             LineStop from = rideLine.stops().get(i);
             LineStop to = rideLine.stops().get(i + 1);
             rideable[i] = switch (RoadRouter.connection(rideWorkspace, from.x(), from.z(),

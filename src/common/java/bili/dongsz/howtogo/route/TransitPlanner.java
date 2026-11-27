@@ -35,12 +35,8 @@ public final class TransitPlanner {
     public static Trip plan(RideRoads roads, List<TransitLine> lines, double startX, double startZ,
                             double goalX, double goalZ, String destinationName,
                             RoutePreferences preferences) {
-        if (lines.isEmpty()) {
-            HowToGo.logInfo("[HowToGo] public transport: no lines configured");
-            return Trip.empty();
-        }
-        return LinePlanner.plan(roads, lines, startX, startZ, goalX, goalZ, destinationName,
-                preferences);
+        return LinePlanner.plan(roads, lines == null ? List.of() : lines, startX, startZ,
+                goalX, goalZ, destinationName, preferences);
     }
 
     /**
@@ -89,7 +85,7 @@ public final class TransitPlanner {
     public static List<LineStop> markedStations(RoadNetwork network) {
         List<LineStop> result = new ArrayList<>();
         for (RoadNode node : network.nodes()) {
-            if (node.type() == RoadNode.Type.POI && node.placeKind() == PlaceKind.STATION) {
+            if (node.type() == RoadNode.Type.POI && node.placeKind().isTransitStop()) {
                 result.add(LineStop.ofPlace(node.id(), node.name(), node.x(), node.z()));
             }
         }

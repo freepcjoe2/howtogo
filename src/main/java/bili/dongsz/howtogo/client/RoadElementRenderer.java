@@ -1768,11 +1768,21 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
         // must not come out as a gap in the drawing just because the station's place stands off its track.
         double[] anchor = lineAnchors(line, mode, policy, workspace);
         for (int i = 1; i < line.stopCount(); i++) {
+            double x0 = anchor[coordOf(i - 1)];
+            double z0 = anchor[coordOf(i - 1) + 1];
+            double x1 = anchor[coordOf(i)];
+            double z1 = anchor[coordOf(i) + 1];
             bili.dongsz.howtogo.route.Route ride = bili.dongsz.howtogo.route.RoadRouter.findRoute(
-                    workspace, anchor[coordOf(i - 1)], anchor[coordOf(i - 1) + 1],
-                    anchor[coordOf(i)], anchor[coordOf(i) + 1], "", mode, policy);
-            // Null for a pair with no route: a gap in the drawing, not a straight line across it.
-            stretches.add(ride.isPresent() ? ride.points() : null);
+                    workspace, x0, z0, x1, z1, "", mode, policy);
+            if (ride.isPresent()) {
+                stretches.add(ride.points());
+            } else if (kind == RoadClass.AIR && (x0 != x1 || z0 != z1)) {
+                // Air transit lines fly point-to-point even when no AIR segments are drawn underneath.
+                stretches.add(List.of(new double[]{x0, z0}, new double[]{x1, z1}));
+            } else {
+                // Null for a pair with no route: a gap in the drawing, not a straight line across it.
+                stretches.add(null);
+            }
         }
         return LineShape.of(TrackRuns.ofPlanned(stretches));
     }
@@ -2058,7 +2068,7 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
         // marker in the interchange colour.
         //
         // An interchange is a station, so it goes when the station markers go.
-        if (MapFilter.shows(PlaceKind.STATION, scale)) {
+        if (MapFilter.shows(PlaceKind.STATION, scale) || MapFilter.shows(PlaceKind.AIRPORT, scale)) {
             for (TransitInterchanges.Interchange interchange : interchanges) {
                 for (List<Integer> group : TransitInterchanges.overlapping(interchange,
                         x -> (int) Math.round(projection.screenX(x)),

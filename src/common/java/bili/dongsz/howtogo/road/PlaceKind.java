@@ -21,7 +21,17 @@ public enum PlaceKind {
     /**
      * A boarding point for public transit. Must stand on a road -- a boarding point no route passes through cannot be reached; see RoadEditor stationAllowed.
      */
-    STATION;
+    STATION,
+
+    /**
+     * An airport for air transit. Can stand freely without a road segment underneath.
+     */
+    AIRPORT;
+
+    /** Whether places of this kind can serve as public transit boarding/alighting stops. */
+    public boolean isTransitStop() {
+        return this == STATION || this == AIRPORT;
+    }
 
     /** Stable identifier, used for lang and config keys rather than the enum constant name. */
     public String id() {

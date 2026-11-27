@@ -48,12 +48,13 @@ public final class MapFilter {
             RoadClass.WATER, 0.16,
             RoadClass.RAIL, 0.12);
 
-    /** The same for places: shops go first, resource points last, and are worth the trip from afar. */
+    /** The same for places: shops go first, airports and resource points stay visible farthest out. */
     private static final Map<PlaceKind, Double> PLACE_FROM = Map.of(
             PlaceKind.SHOP, 0.5,
             PlaceKind.STATION, 0.3,
             PlaceKind.PLACE, 0.2,
-            PlaceKind.RESOURCE, 0.12);
+            PlaceKind.RESOURCE, 0.12,
+            PlaceKind.AIRPORT, 0.08);
 
     /**
      * The map scale below which each kind of place's name is left off, in pixels per block.
@@ -64,7 +65,8 @@ public final class MapFilter {
             PlaceKind.SHOP, 1.0,
             PlaceKind.STATION, 0.7,
             PlaceKind.PLACE, 0.55,
-            PlaceKind.RESOURCE, 0.4);
+            PlaceKind.RESOURCE, 0.4,
+            PlaceKind.AIRPORT, 0.3);
 
     private static final Set<RoadClass> HIDDEN_ROADS = EnumSet.noneOf(RoadClass.class);
     private static final Set<PlaceKind> HIDDEN_PLACES = EnumSet.noneOf(PlaceKind.class);

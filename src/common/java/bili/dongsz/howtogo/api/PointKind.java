@@ -25,7 +25,10 @@ public enum PointKind {
     SHOP(RoadNode.Type.POI, PlaceKind.SHOP),
 
     /** Boarding point for public transit. */
-    STATION(RoadNode.Type.POI, PlaceKind.STATION);
+    STATION(RoadNode.Type.POI, PlaceKind.STATION),
+
+    /** Airport for air transit. */
+    AIRPORT(RoadNode.Type.POI, PlaceKind.AIRPORT);
 
     private final RoadNode.Type nodeType;
     private final PlaceKind placeKind;

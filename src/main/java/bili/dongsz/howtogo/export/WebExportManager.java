@@ -49,7 +49,7 @@ import java.util.stream.Stream;
 
 /**
  * Schedules and executes periodic (default 2h) incremental exports of world landscape tiles
- * and server road networks over HTTPS to external hosts (such as Cloudflare Worker + R2).
+ * and server road networks over HTTPS to external hosts (such as Cloudflare Worker + D1).
  * Dedicated-server safe: zero client-class imports.
  */
 public final class WebExportManager {

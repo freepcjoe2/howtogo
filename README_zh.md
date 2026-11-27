@@ -10,7 +10,7 @@
 >
 > **本仓库（`freepcjoe2/howtogo`）是原版 [Dong-awa/howtogo](https://github.com/Dong-awa/howtogo) 的独立衍生分支，代码结构与功能已大幅重构。**
 >
-> 本分支专注于 **Minecraft 1.20.1（Forge 47.1.0+）** 单版本实现并适配 **TerraFirmaGreg-Modern（TFG）** 整合包：移除了多版本与多加载器构建以及未使用的 MTR / RoadWeaver / MCPhone 联动与驾车模式（`Drive`），新增了原版所没有的服务端路网同步、面向 Cloudflare Workers KV 的 HTTPS 地形与路网定时导出、局部区域导出过滤、步行模式水路（`WATER`）船运寻路以及网格道路编辑增强。**有关本分支的任何问题请直接在本仓库提交反馈，请勿向原版仓库反馈。**
+> 本分支专注于 **Minecraft 1.20.1（Forge 47.1.0+）** 单版本实现并适配 **TerraFirmaGreg-Modern（TFG）** 整合包：移除了多版本与多加载器构建以及未使用的 MTR / RoadWeaver / MCPhone 联动与驾车模式（`Drive`），新增了原版所没有的服务端路网同步、面向 Cloudflare D1 的 HTTPS 地形与路网定时导出、局部区域导出过滤、步行模式水路（`WATER`）船运寻路以及网格道路编辑增强。**有关本分支的任何问题请直接在本仓库提交反馈，请勿向原版仓库反馈。**
 
 ---
 
@@ -20,7 +20,7 @@
 2. **新版 Xaero 模组兼容** — 直接基于 **Xaero's World Map `1.47.0`** 与 **Xaero's Minimap `26.4.2`** 构建与适配。
 3. **适配 TerraFirmaGreg-Modern（TFG）** — 支持 **Create + Create: Steam 'n' Rails** 轨道与车站（`#create:tracks`、`railways:track_*`、`railways:track_station`），网页地图导出支持 **TerraFirmaCraft** 各类水体（`tfc:fluid/salt_water`、`spring_water`、`river_water`），且默认导出所有已加载维度（`dimensions = []`，含 `beneath:the_beneath` 与 `ad_astra:*`）。
 4. **内置可选的服务端路网同步（`[sync]`）** — 提供纯服务端安全的 `howtogo:sync` 通道（配合 `IGNORE_ALL_VERSION`，原版或未装本模组的客户端/服务端均可正常联机互不干扰），支持 `config/howtogo/server/` 热加载与管理员 `/htg sync upload` 热更新。
-5. **HTTPS 地形与路网定时导出（`[web_export]`，面向 Cloudflare Workers KV）** — 后台只读扫描 `.mca` 区块文件（不占写锁），默认每 2 小时增量渲染一次 `512×512` 透明底 PNG 地形瓦片（`1 像素 = 1 方块`，支持下界基岩顶层下扫描与 TFC 水深渲染），打包 `RoadMapSnapshot` JSON 并通过 HTTPS 增量推送至 **Cloudflare Workers KV**；支持坐标边界裁剪（`bounds_*`）与仅导出道路周边区域（`only_regions_near_roads`）。
+5. **HTTPS 地形与路网定时导出（`[web_export]`，面向 Cloudflare D1）** — 后台只读扫描 `.mca` 区块文件（不占写锁），默认每 2 小时增量渲染一次 `512×512` 透明底 PNG 地形瓦片（`1 像素 = 1 方块`，支持下界基岩顶层下扫描与 TFC 水深渲染），打包 `RoadMapSnapshot` JSON 并通过 HTTPS 增量推送至 **Cloudflare D1**；支持坐标边界裁剪（`bounds_*`）与仅导出道路周边区域（`only_regions_near_roads`）。
 6. **网格道路编辑与水路寻路增强** — 新增手动道路分组 `roadId`（`J` 合并 / `U` 拆分），解决网格城市十字路口误连或误拆问题；新增**直接删除单条路段**（`Delete` / `Shift + Delete` 无需删节点）；放开 **步行（Walk）** 模式直接沿水路（`WATER`）行船寻路（无需额外建立公交线路），并移除了整合包不适用的驾车（`Drive`）模式。
 
 ---
@@ -67,10 +67,10 @@
 #### 键盘快捷键
 - **`R`** — 开关路网编辑模式
 - **`N`** — 编辑选中道路的名称、施工层级、分类、编号与单行方向
-- **`P`** — 放置或编辑地标 / 兴趣点 / 车站
+- **`P`** — 放置或编辑地标 / 兴趣点 / 车站 / 机场
 - **`O`** / **`B`** — 切换单行方向 / 切换道路封闭状态
 - **`J`** / **`U`** — 将选中路段合并为同一条道路（`roadId`）/ 拆分道路或路段
-- **`,` / `.`** — 切换当前道路等级（`highway`、`road`、`path`、`rail`、`water`、`ice`）
+- **`,` / `.`** — 切换当前道路等级（`highway`、`road`、`path`、`rail`、`water`、`ice`、`air`）
 - **`-` / `=`** — 降低 / 升高当前施工层级（`layer`）
 - **`L`** — 打开公共交通线路编辑器
 - **`Delete` / `Backspace`** — 删除选中内容或当前悬停路段（按住 **`Shift + Delete`** 仅删除单个路段，不牵连整条路）
@@ -89,9 +89,9 @@
 
 ---
 
-## 网站 HTTPS 定时导出（Cloudflare Workers KV）
+## 网站 HTTPS 定时导出（Cloudflare D1）
 
-如需将**世界地形图**（`512×512` RGBA PNG 瓦片，`1 像素 = 1 方块`）与**问道半矢量路网**（`roads.json` + `manifest.json`）展示在 **Cloudflare Pages / Workers KV** 网站上：
+如需将**世界地形图**（`512×512` RGBA PNG 瓦片，`1 像素 = 1 方块`）与**问道半矢量路网**（`roads.json` + `manifest.json`）展示在 **Cloudflare Pages / Workers + D1** 网站上：
 
 - 在 `config/howtogo-common.toml` 的 `[web_export]` 段配置 `enabled = true`、`endpoint_url`、`auth_token`、`interval_minutes = 120`（默认每 2 小时增量同步一次）。
 - **局部区域导出过滤**：
@@ -99,7 +99,7 @@
   - `only_regions_near_roads = true` 配合 `road_tile_padding_regions` — 仅导出有道路/地标经过（及其外扩指定区域数）的地形瓦片。
   - `max_tile_radius_regions` — 限制以 `(0, 0)` 为中心的区域导出半径。
 - 可在服务端控制台或由 OP 使用 `/htgexport status`、`/htgexport now`（增量）、`/htgexport full`（全量）随时检查与触发导出。
-- **完整 HTTPS 协议说明、Cloudflare Worker（`worker.js` + `wrangler.toml`）KV 源码与前端 Canvas 渲染示例**：
+- **完整 HTTPS 协议说明、Cloudflare Worker（`worker.js` + `schema.sql` + `wrangler.toml`）D1 源码与前端 Canvas 渲染示例**：
   - Markdown 文档（推荐在 GitHub 上直接阅读）：[docs/cloudflare-web-export.md](docs/cloudflare-web-export.md)
   - 独立离线 HTML API 文档页：[docs/web-export-api.html](docs/web-export-api.html)
 

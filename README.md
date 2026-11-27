@@ -10,7 +10,7 @@
 >
 > **This repository (`freepcjoe2/howtogo`) is an independent, substantially diverged fork** of the original upstream [Dong-awa/howtogo](https://github.com/Dong-awa/howtogo) project.
 >
-> It has been rebuilt as a standalone **Minecraft 1.20.1 (Forge 47.1.0+)** codebase tailored for **TerraFirmaGreg-Modern (TFG)** and modpack servers, with built-in server road synchronization, scheduled HTTPS terrain & road export for Cloudflare Workers KV, partial-map filtering, Walk boat routing over `WATER`, and grid-city road editing upgrades that are **not present in upstream**. Please report issues or pull requests for this fork here rather than to the upstream repository.
+> It has been rebuilt as a standalone **Minecraft 1.20.1 (Forge 47.1.0+)** codebase tailored for **TerraFirmaGreg-Modern (TFG)** and modpack servers, with built-in server road synchronization, scheduled HTTPS terrain & road export for Cloudflare D1, partial-map filtering, Walk boat routing over `WATER`, and grid-city road editing upgrades that are **not present in upstream**. Please report issues or pull requests for this fork here rather than to the upstream repository.
 
 ---
 
@@ -20,7 +20,7 @@
 2. **Updated Xaero Compatibility** — Built directly against **Xaero's World Map `1.47.0`** and **Xaero's Minimap `26.4.2`**.
 3. **TerraFirmaGreg-Modern (TFG) Ready** — Supports **Create + Create: Steam 'n' Rails** (`#create:tracks`, `railways:track_*`, `railways:track_station`), recognizes **TerraFirmaCraft** water fluids (`tfc:fluid/salt_water`, `spring_water`, `river_water`) in web-map tile rendering, and exports/syncs custom dimensions (`beneath:the_beneath`, `ad_astra:*`) by default (`dimensions = []`).
 4. **Built-in Optional Server-to-Client Road Sync (`[sync]`)** — Dedicated-server-safe `howtogo:sync` channel (with `IGNORE_ALL_VERSION` so vanilla/unmodded clients and servers stay unaffected), automatic hot-reload from `config/howtogo/server/`, and in-game OP upload via `/htg sync upload`.
-5. **Scheduled HTTPS Landscape & Roadmap Export (`[web_export]`)** — Reads world `.mca` regions strictly read-only on a background thread every 2 hours (`interval_minutes = 120`), renders shaded `512×512` RGBA PNG terrain tiles (`1 px = 1 block`, Nether ceiling & TFC water aware), packages `RoadMapSnapshot` JSON, and pushes deltas over HTTPS to **Cloudflare Workers KV** (with optional block bounding-box clipping `bounds_*` and road-proximity tile filtering `only_regions_near_roads`).
+5. **Scheduled HTTPS Landscape & Roadmap Export (`[web_export]`)** — Reads world `.mca` regions strictly read-only on a background thread every 2 hours (`interval_minutes = 120`), renders shaded `512×512` RGBA PNG terrain tiles (`1 px = 1 block`, Nether ceiling & TFC water aware), packages `RoadMapSnapshot` JSON, and pushes deltas over HTTPS to **Cloudflare D1** (with optional block bounding-box clipping `bounds_*` and road-proximity tile filtering `only_regions_near_roads`).
 6. **Grid-City Editor & Boat Routing Upgrades** — Manual **`roadId`** grouping (`J` join / `U` split) for grid cities, direct **single-segment deletion** (`Delete` / `Shift + Delete`) without deleting junction dots, and **`RoadClass.WATER` boat routing** enabled in **Walk** mode without requiring Transit Lines (with `Drive` mode removed as TFG has no cars).
 
 ---
@@ -67,10 +67,10 @@ Open Xaero's World Map (`M`), then press **`R`** to toggle **Road Editing Mode**
 #### Keyboard Shortcuts
 - **`R`** — Toggle **Road Editing Mode**
 - **`N`** — Edit selected road's name, storey, category, number, and direction
-- **`P`** — Place or edit a landmark / POI / station
+- **`P`** — Place or edit a landmark / POI / station / airport
 - **`O`** / **`B`** — Cycle one-way direction / toggle road closed
 - **`J`** / **`U`** — Join selected segments into one road (`roadId`) / split a road or segment into separate roads
-- **`,` / `.`** — Cycle active road class (`highway`, `road`, `path`, `rail`, `water`, `ice`)
+- **`,` / `.`** — Cycle active road class (`highway`, `road`, `path`, `rail`, `water`, `ice`, `air`)
 - **`-` / `=`** — Step active storey layer down / up
 - **`L`** — Open the Transit Line editor
 - **`Delete` / `Backspace`** — Delete selection or hovered segment (`Shift + Delete` deletes only one segment)
@@ -89,9 +89,9 @@ Install the same HowToGo jar on both the **Forge 1.20.1 server** (no Xaero mods 
 
 ---
 
-## Website HTTPS Export (Cloudflare Workers KV)
+## Website HTTPS Export (Cloudflare D1)
 
-To display both **world terrain** (`512×512` RGBA PNG tiles, `1 px = 1 block`) and **HowToGo road networks** (`roads.json` + `manifest.json`) on a **Cloudflare Pages / Workers KV** website:
+To display both **world terrain** (`512×512` RGBA PNG tiles, `1 px = 1 block`) and **HowToGo road networks** (`roads.json` + `manifest.json`) on a **Cloudflare Pages / Workers + D1** website:
 
 - Enable `[web_export]` in `config/howtogo-common.toml` (`enabled = true`, `endpoint_url`, `auth_token`, `interval_minutes = 120`).
 - **Partial-map syncing**:
@@ -99,7 +99,7 @@ To display both **world terrain** (`512×512` RGBA PNG tiles, `1 px = 1 block`) 
   - `only_regions_near_roads = true` + `road_tile_padding_regions` — exports only terrain regions near drawn roads/POIs.
   - `max_tile_radius_regions` — limits tile radius around `(0, 0)`.
 - Trigger or inspect exports anytime with `/htgexport status`, `/htgexport now`, or `/htgexport full`.
-- **Full API reference, Cloudflare Worker (`worker.js` + `wrangler.toml`) KV setup, and Canvas overlay snippet**:
+- **Full API reference, Cloudflare Worker (`worker.js` + `schema.sql` + `wrangler.toml`) D1 setup, and Canvas overlay snippet**:
   - Markdown (best for reading on GitHub): [docs/cloudflare-web-export.md](docs/cloudflare-web-export.md)
   - Standalone offline HTML API page: [docs/web-export-api.html](docs/web-export-api.html)
 

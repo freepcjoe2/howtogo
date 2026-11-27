@@ -68,7 +68,7 @@ public final class WorldDataApi {
 
         for (RoadNode node : RoadStore.get().nodes()) {
             if (node.type() == RoadNode.Type.POI
-                    && node.placeKind() == PlaceKind.STATION
+                    && node.placeKind().isTransitStop()
                     && node.name() != null
                     && !node.name().isBlank()) {
                 result.add(new StationRef(node.name(), node.x(), node.y(), node.z(),
