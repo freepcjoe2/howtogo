@@ -170,6 +170,7 @@ public final class RoadStorage {
         for (RoadSegment segment : network.segments()) {
             SegmentDto s = new SegmentDto();
             s.id = segment.id();
+            s.roadId = segment.roadId() > 0 ? segment.roadId() : null;
             s.roadClass = segment.roadClass().name();
             s.category = segment.category().id();
             s.number = segment.number();
@@ -273,6 +274,9 @@ public final class RoadStorage {
         int count = Math.min(xs.length, zs.length);
 
         RoadSegment segment = new RoadSegment(s.id, parseClass(s.roadClass), s.y, Math.max(2, count));
+        if (s.roadId != null && s.roadId > 0) {
+            segment.setRoadId(s.roadId);
+        }
         for (int i = 0; i < count; i++) {
             segment.addVertex(xs[i], zs[i]);
         }
@@ -354,6 +358,8 @@ public final class RoadStorage {
 
     private static final class SegmentDto {
         int id;
+        /** Optional manual road group id; absent or <= 0 uses automatic degree-2 grouping. */
+        Integer roadId;
         String roadClass;
         /**
          * Which category of roadClass the road is, as the category's opaque id. Added after the first release, read tolerantly: absent means not classified, which is what those roads were. Written always; the id is a reference, not a name.

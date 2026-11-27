@@ -94,6 +94,8 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
             "hud.howtogo.edit.name",
             "hud.howtogo.edit.oneway",
             "hud.howtogo.edit.closed",
+            "hud.howtogo.edit.merge",
+            "hud.howtogo.edit.split",
             "hud.howtogo.edit.poi",
             "hud.howtogo.edit.navigate",
             "hud.howtogo.edit.lines",

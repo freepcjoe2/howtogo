@@ -15,6 +15,7 @@ public final class RoadNetwork {
     private final Map<Integer, RoadSegment> segments = new HashMap<>();
     private int nextNodeId = 1;
     private int nextSegmentId = 1;
+    private int nextRoadId = 1;
 
     /**
      * Bumped whenever a node or segment is added, removed or moved, so a geometry cache can tell the same network object from the same network, unchanged.
@@ -70,12 +71,19 @@ public final class RoadNetwork {
 
     public RoadSegment addSegment(RoadSegment segment) {
         segments.put(segment.id(), segment);
+        if (segment.roadId() > 0) {
+            nextRoadId = Math.max(nextRoadId, segment.roadId() + 1);
+        }
         revision++;
         return segment;
     }
 
     public RoadSegment newSegment(RoadClass roadClass, int y, int capacity) {
         return new RoadSegment(nextSegmentId++, roadClass, y, capacity);
+    }
+
+    public int allocateRoadId() {
+        return nextRoadId++;
     }
 
     public boolean removeNode(int id) {
@@ -125,6 +133,9 @@ public final class RoadNetwork {
     public void putSegment(RoadSegment segment) {
         segments.put(segment.id(), segment);
         nextSegmentId = Math.max(nextSegmentId, segment.id() + 1);
+        if (segment.roadId() > 0) {
+            nextRoadId = Math.max(nextRoadId, segment.roadId() + 1);
+        }
         revision++;
     }
 
@@ -133,6 +144,7 @@ public final class RoadNetwork {
         RoadNetwork c = new RoadNetwork();
         c.nextNodeId = nextNodeId;
         c.nextSegmentId = nextSegmentId;
+        c.nextRoadId = nextRoadId;
         for (RoadNode n : nodes.values()) {
             c.nodes.put(n.id(), n.copy());
         }

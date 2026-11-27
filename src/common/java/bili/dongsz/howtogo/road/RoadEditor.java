@@ -589,6 +589,7 @@ public final class RoadEditor {
      */
     public void finishChain() {
         if (chainNodeId != RoadSegment.NO_NODE) {
+            selectedNodeId = RoadSegment.NO_NODE;
             pruneOrphanNodes();
             reclassifyNodes();
         }
@@ -935,6 +936,197 @@ public final class RoadEditor {
             return true;
         }
         return false;
+    }
+
+    /**
+     * Deletes a single road segment by id without deleting connected segments or shared junction nodes,
+     * pruning only nodes left completely orphaned.
+     */
+    public boolean deleteSegment(int segmentId) {
+        if (network.segment(segmentId) == null) {
+            return false;
+        }
+        pushUndo();
+        network.removeSegment(segmentId);
+        selectedChain.remove(segmentId);
+        if (selectedSegmentId == segmentId) {
+            selectedSegmentId = selectedChain.isEmpty()
+                    ? RoadSegment.NO_SEGMENT
+                    : selectedChain.iterator().next();
+        }
+        pruneOrphanNodes();
+        reclassifyNodes();
+        return true;
+    }
+
+    /**
+     * Joins all currently selected segments into one explicit manual road group ({@code roadId}),
+     * keeping them grouped even across grid intersections.
+     */
+    public boolean mergeSelectedSegments() {
+        java.util.LinkedHashSet<Integer> targetIds = new java.util.LinkedHashSet<>();
+        for (int id : selectedChain) {
+            if (network.segment(id) != null) {
+                targetIds.add(id);
+            }
+        }
+        if (selectedSegmentId != RoadSegment.NO_SEGMENT && network.segment(selectedSegmentId) != null) {
+            targetIds.add(selectedSegmentId);
+        }
+        if (targetIds.size() < 2) {
+            return false;
+        }
+        int primaryId = network.segment(selectedSegmentId) != null
+                ? selectedSegmentId
+                : targetIds.iterator().next();
+        int chosenRoadId = RoadSegment.NO_ROAD;
+        RoadSegment primary = network.segment(primaryId);
+        if (primary != null && primary.roadId() > 0) {
+            chosenRoadId = primary.roadId();
+        } else {
+            for (int id : targetIds) {
+                RoadSegment seg = network.segment(id);
+                if (seg != null && seg.roadId() > 0) {
+                    chosenRoadId = seg.roadId();
+                    break;
+                }
+            }
+        }
+        pushUndo();
+        if (chosenRoadId <= 0) {
+            chosenRoadId = network.allocateRoadId();
+        }
+        for (int id : targetIds) {
+            RoadSegment seg = network.segment(id);
+            if (seg != null) {
+                seg.setRoadId(chosenRoadId);
+            }
+        }
+        network.touch();
+        selectedSegmentId = primaryId;
+        selectedNodeId = RoadSegment.NO_NODE;
+        chainNodeId = RoadSegment.NO_NODE;
+        selectedChain.clear();
+        selectedChain.addAll(RoadChains.chainContaining(network, primaryId));
+        return true;
+    }
+
+    /**
+     * Splits the selected segments (or the hovered fallback segment) out into independent road groups.
+     * When a subset of an existing road chain is selected, the selection becomes one road and the
+     * remainder of that chain stays together as a separate road. When an entire multi-segment chain is
+     * selected, every segment in it becomes its own road.
+     */
+    public boolean splitSelectedSegments(int fallbackSegmentId) {
+        java.util.LinkedHashSet<Integer> targetIds = new java.util.LinkedHashSet<>();
+        for (int id : selectedChain) {
+            if (network.segment(id) != null) {
+                targetIds.add(id);
+            }
+        }
+        if (targetIds.isEmpty() && selectedSegmentId != RoadSegment.NO_SEGMENT
+                && network.segment(selectedSegmentId) != null) {
+            targetIds.add(selectedSegmentId);
+        }
+        if (targetIds.isEmpty() && fallbackSegmentId != RoadSegment.NO_SEGMENT
+                && network.segment(fallbackSegmentId) != null) {
+            targetIds.add(fallbackSegmentId);
+        }
+        if (targetIds.isEmpty()) {
+            return false;
+        }
+
+        // Collect all existing chains touched by the target segments.
+        java.util.List<java.util.List<Integer>> touchedChains = new java.util.ArrayList<>();
+        java.util.Set<Integer> seen = new java.util.HashSet<>();
+        for (int seed : targetIds) {
+            if (!seen.add(seed)) {
+                continue;
+            }
+            java.util.List<Integer> chain = RoadChains.chainContaining(network, seed);
+            if (chain.isEmpty()) {
+                chain = java.util.List.of(seed);
+            }
+            seen.addAll(chain);
+            touchedChains.add(chain);
+        }
+
+        boolean anySubset = false;
+        for (java.util.List<Integer> chain : touchedChains) {
+            for (int id : chain) {
+                if (!targetIds.contains(id)) {
+                    anySubset = true;
+                    break;
+                }
+            }
+            if (anySubset) {
+                break;
+            }
+        }
+
+        if (!anySubset) {
+            boolean anyMulti = false;
+            for (java.util.List<Integer> chain : touchedChains) {
+                if (chain.size() > 1) {
+                    anyMulti = true;
+                    break;
+                }
+            }
+            if (!anyMulti) {
+                return false;
+            }
+        }
+
+        pushUndo();
+        if (anySubset) {
+            int splitGroupId = network.allocateRoadId();
+            for (int id : targetIds) {
+                RoadSegment seg = network.segment(id);
+                if (seg != null) {
+                    seg.setRoadId(splitGroupId);
+                }
+            }
+            for (java.util.List<Integer> chain : touchedChains) {
+                java.util.List<Integer> remainder = new java.util.ArrayList<>();
+                for (int id : chain) {
+                    if (!targetIds.contains(id)) {
+                        remainder.add(id);
+                    }
+                }
+                if (!remainder.isEmpty()) {
+                    int remainderGroupId = network.allocateRoadId();
+                    for (int id : remainder) {
+                        RoadSegment seg = network.segment(id);
+                        if (seg != null) {
+                            seg.setRoadId(remainderGroupId);
+                        }
+                    }
+                }
+            }
+        } else {
+            for (java.util.List<Integer> chain : touchedChains) {
+                if (chain.size() <= 1) {
+                    continue;
+                }
+                for (int id : chain) {
+                    RoadSegment seg = network.segment(id);
+                    if (seg != null) {
+                        seg.setRoadId(network.allocateRoadId());
+                    }
+                }
+            }
+        }
+
+        network.touch();
+        int primaryId = network.segment(selectedSegmentId) != null
+                ? selectedSegmentId
+                : targetIds.iterator().next();
+        selectedSegmentId = primaryId;
+        selectedNodeId = RoadSegment.NO_NODE;
+        chainNodeId = RoadSegment.NO_NODE;
+        selectedChain.clear();
+        selectedChain.addAll(RoadChains.chainContaining(network, primaryId));
+        return true;
     }
 
     private Map<Integer, Integer> segmentDegrees() {

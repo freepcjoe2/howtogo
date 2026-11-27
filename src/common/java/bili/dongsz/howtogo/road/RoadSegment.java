@@ -11,6 +11,7 @@ public final class RoadSegment {
 
     public static final int NO_NODE = -1;
     public static final int NO_SEGMENT = -1;
+    public static final int NO_ROAD = 0;
 
     /**
      * Count of direction sets over the program run. RoadNetwork.revision() ignores a direction change,
@@ -54,6 +55,7 @@ public final class RoadSegment {
     }
 
     private final int id;
+    private int roadId = NO_ROAD;
     private RoadClass roadClass;
     private int fromNode = NO_NODE;
     private int toNode = NO_NODE;
@@ -162,6 +164,14 @@ public final class RoadSegment {
 
     public int id() {
         return id;
+    }
+
+    public int roadId() {
+        return roadId;
+    }
+
+    public void setRoadId(int roadId) {
+        this.roadId = roadId > 0 ? roadId : NO_ROAD;
     }
 
     public RoadClass roadClass() {
@@ -383,6 +393,7 @@ public final class RoadSegment {
         System.arraycopy(xs, 0, c.xs, 0, vertexCount);
         System.arraycopy(zs, 0, c.zs, 0, vertexCount);
         c.vertexCount = vertexCount;
+        c.roadId = roadId;
         c.fromNode = fromNode;
         c.toNode = toNode;
         c.direction = direction;
@@ -404,6 +415,7 @@ public final class RoadSegment {
      * curve belongs to the whole road and is not inherited.
      */
     void inheritState(RoadSegment source) {
+        this.roadId = source.roadId;
         this.name = source.name;
         this.direction = source.direction;
         this.closed = source.closed;

@@ -232,7 +232,12 @@ public final class RoadEditHandler {
         } else if (ctrl && key == InputConstants.KEY_Y) {
             safely("redo", RoadEditSession::redo);
         } else if (key == InputConstants.KEY_DELETE || key == InputConstants.KEY_BACKSPACE) {
-            safely("delete", RoadEditSession::deleteSelected);
+            boolean singleSegment = Screen.hasShiftDown();
+            safely("delete", () -> RoadEditSession.deleteSelected(singleSegment));
+        } else if (key == InputConstants.KEY_J) {
+            safely("join roads", RoadEditSession::mergeSelectedRoads);
+        } else if (key == InputConstants.KEY_U) {
+            safely("split road", RoadEditSession::splitSelectedRoad);
         } else if (key == InputConstants.KEY_COMMA) {
             // '<' on most layouts; '[' and ']' are taken by Xaero's own map shortcuts.
             safely("change class", () -> RoadEditSession.cycleActiveClass(-1));

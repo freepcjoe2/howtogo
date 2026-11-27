@@ -86,6 +86,9 @@ public final class RoadChains {
     }
 
     private static List<Integer> chainContaining(RoadNetwork network, Index index, RoadSegment seed) {
+        if (seed.roadId() != RoadSegment.NO_ROAD) {
+            return index.orderedRoadGroup(seed.roadId());
+        }
         RoadClass roadClass = seed.roadClass();
 
         List<Integer> forward = walk(network, index, seed, seed.toNode(), roadClass);
@@ -181,12 +184,19 @@ public final class RoadChains {
         private final RoadNetwork network;
         private final Map<Integer, Integer> degrees = new HashMap<>();
         private final Map<Integer, List<Integer>> byNode = new HashMap<>();
+        private final Map<Integer, List<Integer>> byRoadId = new HashMap<>();
 
         Index(RoadNetwork network) {
             this.network = network;
             for (RoadSegment segment : network.segmentsSnapshot()) {
                 attach(segment.fromNode(), segment.id());
                 attach(segment.toNode(), segment.id());
+                if (segment.roadId() != RoadSegment.NO_ROAD) {
+                    byRoadId.computeIfAbsent(segment.roadId(), k -> new ArrayList<>()).add(segment.id());
+                }
+            }
+            for (List<Integer> group : byRoadId.values()) {
+                Collections.sort(group);
             }
         }
 
@@ -196,6 +206,101 @@ public final class RoadChains {
             }
             degrees.merge(nodeId, 1, Integer::sum);
             byNode.computeIfAbsent(nodeId, k -> new ArrayList<>()).add(segmentId);
+        }
+
+        /**
+         * Returns all segments sharing an explicit manual {@code roadId}, ordered deterministically
+         * along shared endpoints where possible so middle-segment labelling stays centered.
+         */
+        List<Integer> orderedRoadGroup(int roadId) {
+            List<Integer> members = byRoadId.get(roadId);
+            if (members == null || members.isEmpty()) {
+                return List.of();
+            }
+            if (members.size() == 1) {
+                return List.of(members.get(0));
+            }
+            Set<Integer> memberSet = new HashSet<>(members);
+            Map<Integer, Integer> groupNodeDegree = new HashMap<>();
+            for (int segId : members) {
+                RoadSegment seg = network.segment(segId);
+                if (seg == null) {
+                    continue;
+                }
+                if (seg.fromNode() != RoadSegment.NO_NODE) {
+                    groupNodeDegree.merge(seg.fromNode(), 1, Integer::sum);
+                }
+                if (seg.toNode() != RoadSegment.NO_NODE) {
+                    groupNodeDegree.merge(seg.toNode(), 1, Integer::sum);
+                }
+            }
+
+            // Prefer starting at an endpoint segment (degree 1 at either end within this roadId group).
+            int startSeg = members.get(0);
+            for (int segId : members) {
+                RoadSegment seg = network.segment(segId);
+                if (seg == null) {
+                    continue;
+                }
+                boolean fromEnd = seg.fromNode() == RoadSegment.NO_NODE
+                        || groupNodeDegree.getOrDefault(seg.fromNode(), 0) == 1;
+                boolean toEnd = seg.toNode() == RoadSegment.NO_NODE
+                        || groupNodeDegree.getOrDefault(seg.toNode(), 0) == 1;
+                if (fromEnd || toEnd) {
+                    startSeg = segId;
+                    break;
+                }
+            }
+
+            List<Integer> ordered = new ArrayList<>(members.size());
+            Set<Integer> visited = new HashSet<>();
+            walkGroupFrom(startSeg, memberSet, groupNodeDegree, visited, ordered);
+            // Append any remaining segments (branches or disconnected pieces) in deterministic ID order.
+            for (int segId : members) {
+                if (visited.add(segId)) {
+                    ordered.add(segId);
+                }
+            }
+            return ordered;
+        }
+
+        private void walkGroupFrom(int seedId, Set<Integer> memberSet,
+                                   Map<Integer, Integer> groupNodeDegree,
+                                   Set<Integer> visited, List<Integer> ordered) {
+            if (!visited.add(seedId)) {
+                return;
+            }
+            ordered.add(seedId);
+            RoadSegment current = network.segment(seedId);
+            if (current == null) {
+                return;
+            }
+            int nextNode = RoadSegment.NO_NODE;
+            if (current.toNode() != RoadSegment.NO_NODE
+                    && groupNodeDegree.getOrDefault(current.toNode(), 0) > 1) {
+                nextNode = current.toNode();
+            } else if (current.fromNode() != RoadSegment.NO_NODE
+                    && groupNodeDegree.getOrDefault(current.fromNode(), 0) > 1) {
+                nextNode = current.fromNode();
+            }
+            while (nextNode != RoadSegment.NO_NODE && ordered.size() < MAX_CHAIN) {
+                int nextSegId = -1;
+                for (int candidate : byNode.getOrDefault(nextNode, List.of())) {
+                    if (memberSet.contains(candidate) && !visited.contains(candidate)) {
+                        nextSegId = candidate;
+                        break;
+                    }
+                }
+                if (nextSegId < 0 || !visited.add(nextSegId)) {
+                    break;
+                }
+                ordered.add(nextSegId);
+                RoadSegment nextSeg = network.segment(nextSegId);
+                if (nextSeg == null) {
+                    break;
+                }
+                nextNode = otherEnd(nextSeg, nextNode);
+            }
         }
 
         Map<Integer, Integer> degrees() {
@@ -211,7 +316,7 @@ public final class RoadChains {
         }
 
         /**
-         * The single other segment continuing through a pass-through node, or -1 for a junction, an endpoint, or a change of road class. Answers in the same order the old full scan did, so the chain a segment is placed in is unchanged.
+         * The single other segment continuing through a pass-through node, or -1 for a junction, an endpoint, or a change of road class, or a manually grouped segment. Answers in the same order the old full scan did, so the chain a segment is placed in is unchanged.
          */
         int passThroughNeighbour(int nodeId, int excludeSegmentId, RoadClass roadClass) {
             if (nodeId == RoadSegment.NO_NODE || degrees.getOrDefault(nodeId, 0) != 2) {
@@ -225,7 +330,8 @@ public final class RoadChains {
                 if (segment == null) {
                     continue;
                 }
-                return segment.roadClass() == roadClass ? id : -1;
+                return segment.roadId() == RoadSegment.NO_ROAD && segment.roadClass() == roadClass
+                        ? id : -1;
             }
             return -1;
         }

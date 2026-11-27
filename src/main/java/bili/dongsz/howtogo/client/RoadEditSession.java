@@ -1252,7 +1252,29 @@ public final class RoadEditSession {
      * Deletes whatever is selected, taking a deleted place's details with it. A selected place goes through deletePlace, the same operation a details card would have used: node, segments, detail record and navigation go together, so a record is never left behind for the unlinked screen to clean up.
      */
     public static void deleteSelected() {
+        deleteSelected(false);
+    }
+
+    /**
+     * Deletes whatever is selected (or the segment under the cursor), taking a deleted place's details
+     * with it. When {@code singleSegmentOnly} is true, only one segment (hovered, or primary selected)
+     * is removed rather than the whole road chain.
+     */
+    public static void deleteSelected(boolean singleSegmentOnly) {
         RoadEditor ed = editor();
+        if (singleSegmentOnly) {
+            int targetSegmentId = mouseValid && lastSnap.kind() == RoadSnapper.Kind.SEGMENT
+                    && lastSnap.segmentId() != RoadSegment.NO_SEGMENT
+                    ? lastSnap.segmentId()
+                    : ed.selectedSegmentId();
+            if (targetSegmentId != RoadSegment.NO_SEGMENT) {
+                forgetToggleUndo();
+                if (ed.deleteSegment(targetSegmentId)) {
+                    RoadStore.markDirty();
+                }
+            }
+            return;
+        }
         // The node branch only: a selected road takes no place with it. The segment set is asked as well as the main segment, because a multi-selection can be non-empty while an edit has just taken its main segment away.
         if (ed.selectedSegmentId() == RoadSegment.NO_SEGMENT && ed.selectedChain().isEmpty()
                 && isPlaceNode(ed.selectedNodeId())) {
@@ -1262,6 +1284,31 @@ public final class RoadEditSession {
         // A snapshot taken before a Shift+right click names roads this deletion is about to remove; restoring it later would put dead ids back into the selection.
         forgetToggleUndo();
         if (ed.deleteSelection()) {
+            RoadStore.markDirty();
+            return;
+        }
+        if (mouseValid && lastSnap.kind() == RoadSnapper.Kind.SEGMENT
+                && lastSnap.segmentId() != RoadSegment.NO_SEGMENT
+                && ed.deleteSegment(lastSnap.segmentId())) {
+            RoadStore.markDirty();
+        }
+    }
+
+    /** Joins the currently selected segments into one explicit manual road group. */
+    public static void mergeSelectedRoads() {
+        forgetToggleUndo();
+        if (editor().mergeSelectedSegments()) {
+            RoadStore.markDirty();
+        }
+    }
+
+    /** Splits the selected (or hovered) segment/road into independent road groups. */
+    public static void splitSelectedRoad() {
+        forgetToggleUndo();
+        int fallbackSegment = mouseValid && lastSnap.kind() == RoadSnapper.Kind.SEGMENT
+                ? lastSnap.segmentId()
+                : RoadSegment.NO_SEGMENT;
+        if (editor().splitSelectedSegments(fallbackSegment)) {
             RoadStore.markDirty();
         }
     }
