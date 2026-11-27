@@ -4,9 +4,12 @@ import net.minecraftforge.common.ForgeConfigSpec;
 import net.minecraftforge.fml.config.ModConfig;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 
+import java.util.List;
+
 /**
- * Common/server configuration for server-to-client road network sync (config/howtogo-common.toml).
- * Kept separate from RoadConfig so dedicated servers never load client-only classes.
+ * Common/server configuration for server-to-client road network sync and HTTPS website export
+ * (config/howtogo-common.toml). Kept separate from RoadConfig so dedicated servers never load
+ * client-only classes.
  */
 public final class RoadSyncConfig {
 
@@ -16,6 +19,19 @@ public final class RoadSyncConfig {
     private static final ForgeConfigSpec.IntValue POLL_INTERVAL_SECONDS;
     private static final ForgeConfigSpec.IntValue UPLOAD_PERMISSION_LEVEL;
     private static final ForgeConfigSpec.IntValue MAX_NETWORK_BYTES;
+
+    private static final ForgeConfigSpec.BooleanValue WEB_EXPORT_ENABLED;
+    private static final ForgeConfigSpec.ConfigValue<String> WEB_EXPORT_ENDPOINT_URL;
+    private static final ForgeConfigSpec.BooleanValue WEB_EXPORT_ALLOW_INSECURE_HTTP;
+    private static final ForgeConfigSpec.ConfigValue<String> WEB_EXPORT_AUTH_TOKEN;
+    private static final ForgeConfigSpec.IntValue WEB_EXPORT_INTERVAL_MINUTES;
+    private static final ForgeConfigSpec.IntValue WEB_EXPORT_STARTUP_DELAY_SECONDS;
+    private static final ForgeConfigSpec.ConfigValue<List<? extends String>> WEB_EXPORT_DIMENSIONS;
+    private static final ForgeConfigSpec.BooleanValue WEB_EXPORT_LANDSCAPE;
+    private static final ForgeConfigSpec.BooleanValue WEB_EXPORT_ROADS;
+    private static final ForgeConfigSpec.IntValue WEB_EXPORT_MAX_TILE_RADIUS_REGIONS;
+    private static final ForgeConfigSpec.IntValue WEB_EXPORT_REQUEST_TIMEOUT_SECONDS;
+    private static final ForgeConfigSpec.IntValue WEB_EXPORT_COMMAND_PERMISSION_LEVEL;
 
     static {
         ForgeConfigSpec.Builder builder = new ForgeConfigSpec.Builder();
@@ -38,6 +54,61 @@ public final class RoadSyncConfig {
         MAX_NETWORK_BYTES = builder
                 .comment("Maximum uncompressed road network JSON size per dimension in bytes (default 8 MiB).")
                 .defineInRange("max_network_bytes", 8 * 1024 * 1024, 65_536, 32 * 1024 * 1024);
+
+        builder.pop();
+
+        builder.comment("Scheduled HTTPS push of landscape region PNG tiles and road networks to an external website (e.g., Cloudflare Worker + R2).")
+                .push("web_export");
+
+        WEB_EXPORT_ENABLED = builder
+                .comment("Whether the server periodically exports landscape tiles and road networks over HTTPS.")
+                .define("enabled", false);
+
+        WEB_EXPORT_ENDPOINT_URL = builder
+                .comment("Base HTTPS endpoint URL (for example: https://example.com/api/howtogo). Trailing slashes are trimmed.")
+                .define("endpoint_url", "");
+
+        WEB_EXPORT_ALLOW_INSECURE_HTTP = builder
+                .comment("Allow plain http:// endpoint URLs for local testing only. Keep false in production.")
+                .define("allow_insecure_http", false);
+
+        WEB_EXPORT_AUTH_TOKEN = builder
+                .comment("Bearer token sent in the Authorization header (Authorization: Bearer <token>).")
+                .define("auth_token", "");
+
+        WEB_EXPORT_INTERVAL_MINUTES = builder
+                .comment("How often (in minutes) incremental exports run. Default 120 (every 2 hours).")
+                .defineInRange("interval_minutes", 120, 1, 10_080);
+
+        WEB_EXPORT_STARTUP_DELAY_SECONDS = builder
+                .comment("Delay after server start (in seconds) before the first scheduled export runs.")
+                .defineInRange("startup_delay_seconds", 60, 0, 3600);
+
+        WEB_EXPORT_DIMENSIONS = builder
+                .comment("Dimensions to export. Leave empty ([]) to export every loaded server dimension.")
+                .defineListAllowEmpty(List.of("dimensions"),
+                        () -> List.of("minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"),
+                        element -> element instanceof String s && !s.isBlank());
+
+        WEB_EXPORT_LANDSCAPE = builder
+                .comment("Whether to render and upload 512x512 landscape PNG tiles from world .mca region files.")
+                .define("export_landscape", true);
+
+        WEB_EXPORT_ROADS = builder
+                .comment("Whether to upload RoadMapSnapshot JSON road networks from config/howtogo/server/.")
+                .define("export_roads", true);
+
+        WEB_EXPORT_MAX_TILE_RADIUS_REGIONS = builder
+                .comment("Maximum region radius |rx|, |rz| from origin to export (0 = unlimited).")
+                .defineInRange("max_tile_radius_regions", 0, 0, 512);
+
+        WEB_EXPORT_REQUEST_TIMEOUT_SECONDS = builder
+                .comment("HTTP request timeout in seconds for each tile/manifest upload.")
+                .defineInRange("request_timeout_seconds", 30, 5, 300);
+
+        WEB_EXPORT_COMMAND_PERMISSION_LEVEL = builder
+                .comment("Minimum OP permission level required to run /htgexport.")
+                .defineInRange("command_permission_level", 2, 0, 4);
 
         builder.pop();
         SPEC = builder.build();
@@ -64,5 +135,55 @@ public final class RoadSyncConfig {
 
     public static int maxNetworkBytes() {
         return MAX_NETWORK_BYTES.get();
+    }
+
+    public static boolean webExportEnabled() {
+        return WEB_EXPORT_ENABLED.get();
+    }
+
+    public static String webExportEndpointUrl() {
+        String value = WEB_EXPORT_ENDPOINT_URL.get();
+        return value == null ? "" : value.trim();
+    }
+
+    public static boolean webExportAllowInsecureHttp() {
+        return WEB_EXPORT_ALLOW_INSECURE_HTTP.get();
+    }
+
+    public static String webExportAuthToken() {
+        String value = WEB_EXPORT_AUTH_TOKEN.get();
+        return value == null ? "" : value.trim();
+    }
+
+    public static int webExportIntervalMinutes() {
+        return WEB_EXPORT_INTERVAL_MINUTES.get();
+    }
+
+    public static int webExportStartupDelaySeconds() {
+        return WEB_EXPORT_STARTUP_DELAY_SECONDS.get();
+    }
+
+    public static List<String> webExportDimensions() {
+        return List.copyOf(WEB_EXPORT_DIMENSIONS.get());
+    }
+
+    public static boolean webExportLandscape() {
+        return WEB_EXPORT_LANDSCAPE.get();
+    }
+
+    public static boolean webExportRoads() {
+        return WEB_EXPORT_ROADS.get();
+    }
+
+    public static int webExportMaxTileRadiusRegions() {
+        return WEB_EXPORT_MAX_TILE_RADIUS_REGIONS.get();
+    }
+
+    public static int webExportRequestTimeoutSeconds() {
+        return WEB_EXPORT_REQUEST_TIMEOUT_SECONDS.get();
+    }
+
+    public static int webExportCommandPermissionLevel() {
+        return WEB_EXPORT_COMMAND_PERMISSION_LEVEL.get();
     }
 }

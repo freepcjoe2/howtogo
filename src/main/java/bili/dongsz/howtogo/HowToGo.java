@@ -19,6 +19,7 @@ import bili.dongsz.howtogo.client.RoadLayer;
 import bili.dongsz.howtogo.client.RoadStore;
 import bili.dongsz.howtogo.client.RoadWeaverLayer;
 import bili.dongsz.howtogo.client.TransitLineStore;
+import bili.dongsz.howtogo.export.WebExportManager;
 import bili.dongsz.howtogo.store.RoutePreferenceStore;
 import bili.dongsz.howtogo.sync.RoadSyncConfig;
 import bili.dongsz.howtogo.sync.RoadSyncNet;
@@ -71,6 +72,7 @@ public final class HowToGo {
         RoadSyncConfig.register(context);
         RoadSyncNet.register();
         RoadSyncServer.register();
+        WebExportManager.register();
         DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> ClientInit.register(context, modEventBus));
     }
 

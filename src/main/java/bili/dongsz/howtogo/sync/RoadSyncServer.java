@@ -78,6 +78,33 @@ public final class RoadSyncServer {
         return GamePaths.modConfigDir().resolve("server");
     }
 
+    /** Immutable snapshot of one server road dimension for HTTPS web export. */
+    public record ExportedRoadData(String dimensionId, String sha256, byte[] rawBytes,
+                                   int nodeCount, int segmentCount) {
+    }
+
+    /**
+     * Rescans config/howtogo/server/ on the server thread and returns an immutable copy of all
+     * loaded dimension road networks so background export threads never contend on DIMENSIONS.
+     */
+    public static synchronized Map<String, ExportedRoadData> snapshotRoadsForExport() {
+        rescan(false);
+        if (DIMENSIONS.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, ExportedRoadData> copy = new LinkedHashMap<>(DIMENSIONS.size());
+        for (Map.Entry<String, StoredDimension> entry : DIMENSIONS.entrySet()) {
+            StoredDimension dim = entry.getValue();
+            copy.put(entry.getKey(), new ExportedRoadData(
+                    dim.dimensionId,
+                    dim.sha256,
+                    dim.rawBytes.clone(),
+                    dim.nodeCount,
+                    dim.segmentCount));
+        }
+        return copy;
+    }
+
     private static void onServerStarted(ServerStartedEvent event) {
         activeServer = event.getServer();
         tickCounter = 0;

@@ -77,9 +77,20 @@ Install the same HowToGo jar on both the **Forge 1.20.1 server** (no Xaero mods 
 
 ---
 
+## Website HTTPS Export (Cloudflare) / 网站 HTTPS 定时导出（Cloudflare）
+
+For hosting a public web map on **Cloudflare Pages / Workers KV**, the Forge server can automatically push incremental `512×512` terrain PNG tiles (`1 px = 1 block`) and dimension `roads.json` + `manifest.json` over **HTTPS** every **2 hours** (`interval_minutes = 120`):
+
+- Configure `[web_export]` in `config/howtogo-common.toml` (`enabled = true`, `endpoint_url`, `auth_token`).
+- Use `/htgexport status`, `/htgexport now`, or `/htgexport full` on the server / with OP permissions.
+- Shareable interactive API page (open locally or host on Cloudflare Pages): [docs/web-export-api.html](docs/web-export-api.html).
+- Markdown setup guide, ready-to-deploy **Cloudflare Worker (`worker.js`) + KV** backend, and Canvas rendering snippet: see [docs/cloudflare-web-export.md](docs/cloudflare-web-export.md).
+
+---
+
 ## Commands / 指令参考
 
-All commands are client-side under `/howtogo` (alias `/htg`):
+Client commands under `/howtogo` (alias `/htg`):
 
 | Command | Description / 说明 |
 |---|---|
@@ -94,18 +105,19 @@ All commands are client-side under `/howtogo` (alias `/htg`):
 | `/htg sync [status\|pull\|pause\|upload]` | View sync status, pull, pause, or upload roads / 服务端同步控制 |
 | `/htg selftest` | Run built-in self-checks on the open world / 运行内置自检 |
 
+Server OP command:
+- `/htgexport [status|now|full]` — Inspect status or trigger an immediate incremental/full HTTPS web export / 查看状态或手动触发服务端 HTTPS 地图导出。
+
 ---
 
 ## Configuration & Data Paths / 配置文件与数据路径
 
 - **Client config**: `config/howtogo-client.toml` (colors, HUD mode, road label style, routing tolerances, Web Map port, integrations)
-- **Common / Server sync config**: `config/howtogo-common.toml`
-  - `sync.enabled` (default `true`)
-  - `sync.poll_interval_seconds` (default `5`, range `1..300`)
-  - `sync.upload_permission_level` (default `2`, range `0..4`)
-  - `sync.max_network_bytes` (default `8388608` / 8 MiB, range `65536..33554432`)
+- **Common / Server sync & web export config**: `config/howtogo-common.toml`
+  - `sync.enabled` (default `true`), `sync.poll_interval_seconds` (default `5`), `sync.upload_permission_level` (default `2`), `sync.max_network_bytes` (default `8388608`)
+  - `web_export.enabled` (default `false`), `web_export.endpoint_url`, `web_export.auth_token`, `web_export.interval_minutes` (default `120`), `web_export.dimensions`, `web_export.export_landscape` / `export_roads`, `web_export.max_tile_radius_regions`
 - **Client world & dimension data**: `config/howtogo/<world>/<dimension>.json`
-- **Server sync directory**: `config/howtogo/server/`
+- **Server sync & export state**: `config/howtogo/server/` (`web_export_state.json`)
 
 ---
 
