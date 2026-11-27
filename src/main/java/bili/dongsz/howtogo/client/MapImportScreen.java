@@ -6,10 +6,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 // 1.21.9 bundled mouse coordinates and the button into a record.
-//? if >=1.21.9 {
-/*import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.client.input.MouseButtonInfo;
-*///?}
 import net.minecraft.network.chat.Component;
 
 import java.io.IOException;
@@ -124,14 +120,7 @@ public final class MapImportScreen extends Screen {
 
 
     @Override
-    //? if >=1.21.9 {
-    /*public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
-        double mouseX = event.x();
-        double mouseY = event.y();
-        int button = event.button();
-    *///?} else {
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-    //?}
         // The buttons are drawn, not widgets, so this is their only click route.
         if (button == MouseButton.LEFT) {
             for (PanelButton candidate : buttons) {
@@ -140,20 +129,11 @@ public final class MapImportScreen extends Screen {
                 }
             }
         }
-        //? if >=1.21.9 {
-        /*return super.mouseClicked(new MouseButtonEvent(mouseX, mouseY,
-                new MouseButtonInfo(button, 0)), false);
-        *///?} else {
         return super.mouseClicked(mouseX, mouseY, button);
-        //?}
     }
 
     @Override
-    //? if >=1.20.2 {
-    public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-    //?} else {
-    /*public void renderBackground(GuiGraphics graphics) {
-    *///?}
+    public void renderBackground(GuiGraphics graphics) {
 
         // Both at the frame's opacity: the sheet arrives first and leaves last, so every line over
         graphics.fill(panelX - 1, panelY - 1, panelX + panelW + 1, panelY + panelH + 1,
@@ -172,9 +152,7 @@ public final class MapImportScreen extends Screen {
         UiMotion.pushFrame(graphics, 0.0F, motion.offsetY(UiMotion.RISE, UiMotion.FALL));
 
         // Before 1.20.2 a screen must ask for its background; Screen.render does it from 1.20.2 on.
-        //? if <1.20.2 {
-        /*renderBackground(graphics);
-        *///?}
+        renderBackground(graphics);
         super.render(graphics, mouseX, mouseY, partialTick);
 
         int x = panelX + PAD;

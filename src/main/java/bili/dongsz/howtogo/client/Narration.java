@@ -7,9 +7,6 @@ import bili.dongsz.howtogo.store.RoutePreferenceStore;
 import com.mojang.text2speech.Narrator;
 import net.minecraft.client.Minecraft;
 // 1.21.6 made the narrator's voice channel explicit at the call site.
-//? if >=1.21.6 {
-/*import net.minecraft.sounds.SoundSource;
-*///?}
 import net.minecraft.network.chat.Component;
 
 /**
@@ -261,11 +258,7 @@ public final class Narration {
                 + (long) letters * SPOKEN_LETTER_MS;
         // Math.clamp(long, int, int) arrived in Java 21; the 1.20.1 and 1.20.4 nodes are Java 17. Same
         // result, different JDK, hence a condition on the Minecraft version rather than the loader.
-        //? if >=1.20.5 {
-        return ticksFor(Math.clamp(millis, SPOKEN_MIN_MS, SPOKEN_MAX_MS));
-        //?} else {
-        /*return ticksFor(Math.max(SPOKEN_MIN_MS, Math.min(SPOKEN_MAX_MS, (int) millis)));
-        *///?}
+        return ticksFor(Math.max(SPOKEN_MIN_MS, Math.min(SPOKEN_MAX_MS, (int) millis)));
     }
 
     /** A length of time as client ticks, never less than one. */
@@ -563,12 +556,7 @@ public final class Narration {
                 // 1.21.6 made the voice channel explicit: say() takes the volume, since the narrator has no stream
                 // to infer it from. Asking the options for the voice channel matches vanilla, so a player who turned
                 // voice down is respected.
-                //? if >=1.21.6 {
-                /*narrator.say(phrase, true, Minecraft.getInstance().options
-                        .getFinalSoundSourceVolume(SoundSource.VOICE));
-                *///?} else {
                 narrator.say(phrase, true);
-                //?}
             } catch (Throwable t) {
                 // The loop must not die: a dead speaker is silence with no explanation while the readout still
                 // claims the engine is fine.

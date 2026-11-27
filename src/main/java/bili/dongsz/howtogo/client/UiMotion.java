@@ -553,13 +553,8 @@ public final class UiMotion {
      * Every caller must pair this with popFrame on the same frame; an unbalanced push would misplace everything drawn after the screen.
      */
     public static void pushFrame(GuiGraphics graphics, float dx, float dy) {
-        //? if >=1.21.6 {
-        /*graphics.pose().pushMatrix();
-        graphics.pose().translate(dx, dy);
-        *///?} else {
         graphics.pose().pushPose();
         graphics.pose().translate(dx, dy, 0.0F);
-        //?}
         int next = Math.min(frameDepth + 1, FRAME_OFFSETS.length - 1);
         FRAME_OFFSETS[next] = FRAME_OFFSETS[Math.min(frameDepth, FRAME_OFFSETS.length - 1)] + dy;
         frameDepth = next;
@@ -567,11 +562,7 @@ public final class UiMotion {
 
     /** Pops a displacement pushed by pushFrame. */
     public static void popFrame(GuiGraphics graphics) {
-        //? if >=1.21.6 {
-        /*graphics.pose().popMatrix();
-        *///?} else {
         graphics.pose().popPose();
-        //?}
         frameDepth = Math.max(0, frameDepth - 1);
     }
 

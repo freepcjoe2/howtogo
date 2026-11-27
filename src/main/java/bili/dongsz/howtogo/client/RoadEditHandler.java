@@ -8,22 +8,11 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 // 1.21.9 made key input a record carrying the code and the scancode together.
-//? if >=1.21.9 {
-/*import net.minecraft.client.input.KeyEvent;
-*///?}
-//? if fabric {
-/*import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
-import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
-import net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents;
-*///?} else {
-import net.neoforged.neoforge.client.event.InputEvent;
-import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
-import net.neoforged.neoforge.client.event.ScreenEvent;
-//?}
+import net.minecraftforge.client.event.InputEvent;
+import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
+import net.minecraftforge.client.event.ScreenEvent;
 // GLFW key constants are named only before 1.21.9; from then on the SDL-backed InputConstants carries them.
-//? if <1.21.9 {
 import org.lwjgl.glfw.GLFW;
-//?}
 
 /**
  * Mouse and keyboard control for the road editor.
@@ -33,12 +22,7 @@ import org.lwjgl.glfw.GLFW;
 public final class RoadEditHandler {
 
     // 1.21.9 turned the key-mapping category into a record keyed by an Identifier, so its lang key is key.category.howtogo.main.
-    //? if >=1.21.9 {
-    /*public static final KeyMapping.Category KEY_CATEGORY = new KeyMapping.Category(
-            net.minecraft.resources.Identifier.fromNamespaceAndPath("howtogo", "main"));
-    *///?} else {
     public static final String KEY_CATEGORY = "category.howtogo";
-    //?}
 
     /**
      * The keypad minus. 1.21.9 has no named constant for it: 86 is what SDL reports and what GLFW_KEY_KP_SUBTRACT resolved to.
@@ -48,17 +32,9 @@ public final class RoadEditHandler {
     public static final KeyMapping TOGGLE_EDIT = new KeyMapping(
             "key.howtogo.toggle_edit",
             // 26.1 narrowed the key-type enum and renamed KEYSYM to KEYBOARD; same codes, same meaning.
-            //? if >=26.3 {
-            /*InputConstants.Type.KEYBOARD,
-            *///?} else {
             InputConstants.Type.KEYSYM,
-            //?}
             // 1.21.9 reads key codes from the SDL-backed platform layer; InputConstants carries the same values as the old GLFW constants.
-            //? if >=1.21.9 {
-            /*InputConstants.KEY_R,
-            *///?} else {
             GLFW.GLFW_KEY_R,
-            //?}
             KEY_CATEGORY);
 
     /**
@@ -66,16 +42,8 @@ public final class RoadEditHandler {
      */
     public static final KeyMapping LINES = new KeyMapping(
             "key.howtogo.lines",
-            //? if >=26.3 {
-            /*InputConstants.Type.KEYBOARD,
-            *///?} else {
             InputConstants.Type.KEYSYM,
-            //?}
-            //? if >=1.21.9 {
-            /*InputConstants.KEY_L,
-            *///?} else {
             GLFW.GLFW_KEY_L,
-            //?}
             KEY_CATEGORY);
 
     /**
@@ -83,31 +51,14 @@ public final class RoadEditHandler {
      */
     public static final KeyMapping MAIN_MENU = new KeyMapping(
             "key.howtogo.main_menu",
-            //? if >=26.3 {
-            /*InputConstants.Type.KEYBOARD,
-            *///?} else {
             InputConstants.Type.KEYSYM,
-            //?}
-            //? if >=1.21.9 {
-            /*InputConstants.KEY_K,
-            *///?} else {
             GLFW.GLFW_KEY_K,
-            //?}
             KEY_CATEGORY);
 
     private RoadEditHandler() {
     }
 
     // NeoForge registers mappings from an event; Fabric's KeyBindingHelper registers them on the spot, called once from the client initialiser.
-    //? if fabric {
-    /*public static void registerKeys() {
-        KeyBindingHelper.registerKeyBinding(TOGGLE_EDIT);
-        KeyBindingHelper.registerKeyBinding(LINES);
-        // K is the mod's only way into its screens now that it registers no item, so it is offered
-        // on both loaders rather than left to whichever one happened to get a handler first.
-        KeyBindingHelper.registerKeyBinding(MAIN_MENU);
-    }
-    *///?} else {
     public static void onRegisterKeyMappings(RegisterKeyMappingsEvent event) {
         event.register(TOGGLE_EDIT);
         event.register(LINES);
@@ -123,7 +74,6 @@ public final class RoadEditHandler {
             RoadEditSession.noteMapScreenClosing();
         }
     }
-    //?}
 
     /**
      * Consumes the main screen's key from the client tick, where a KeyMapping may be read: with no screen open the game's handler records the press and nothing else looks at it. The guard keeps the screen over the world only -- not the map, not chat, not the title screen.
@@ -140,17 +90,6 @@ public final class RoadEditHandler {
     // Mouse, in the two shapes the loaders offer.
 
     // NeoForge posts InputEvent MouseButton ahead of any screen; Fabric has no global mouse event, so MouseHandlerMixin recreates it. mousePress answers whether the editor used the click, which NeoForge turns into a cancellation and the Mixin into its own return value.
-    //? if fabric {
-    /*public static boolean onMouseButtonPre(int button, int action) {
-        return action == InputConstants.PRESS && mousePress(button);
-    }
-
-    public static void onMouseButtonPost(int button, int action) {
-        if (action == InputConstants.RELEASE) {
-            mouseRelease(button);
-        }
-    }
-    *///?} else {
     public static void onMouseButton(InputEvent.MouseButton.Pre event) {
         if (event.getAction() == InputConstants.PRESS && mousePress(event.getButton())) {
             event.setCanceled(true);
@@ -162,7 +101,6 @@ public final class RoadEditHandler {
             mouseRelease(event.getButton());
         }
     }
-    //?}
 
     private static boolean mousePress(int button) {
         Screen screen = Screens.current();
@@ -227,24 +165,6 @@ public final class RoadEditHandler {
     // --------------------------------------------------------------- keyboard
 
     // The key numbers behind a screen key event, per version. 26.1 renamed the event's second component to keycode(). Pulled out here so the handlers stay free of conditions: they sit inside a loader condition, and Stonecutter's scopes do not nest.
-    //? if neoforge && >=26.3 {
-    /*private static int keyOf(ScreenEvent.KeyPressed.Pre event) {
-        return event.getKeyEvent().key();
-    }
-
-    private static int scanOf(ScreenEvent.KeyPressed.Pre event) {
-        return event.getKeyEvent().keycode();
-    }
-
-    private static int keyOf(ScreenEvent.KeyReleased.Pre event) {
-        return event.getKeyEvent().key();
-    }
-
-    private static int scanOf(ScreenEvent.KeyReleased.Pre event) {
-        return event.getKeyEvent().keycode();
-    }
-    *///?}
-    //? if neoforge && <26.3 {
     private static int keyOf(ScreenEvent.KeyPressed.Pre event) {
         return event.getKeyCode();
     }
@@ -260,37 +180,9 @@ public final class RoadEditHandler {
     private static int scanOf(ScreenEvent.KeyReleased.Pre event) {
         return event.getScanCode();
     }
-    //?}
 
     // Keys, in the two shapes the loaders offer. Both are handled ahead of the screen and both answer whether the screen may see the key: NeoForge cancels the event, Fabric returns false. The dispatch is shared; on Fabric the numbers arrive as plain ints.
-    //? if fabric && <1.21.9 {
-    /*public static void registerScreenHandlers() {
-        ScreenEvents.AFTER_INIT.register((client, screen, scaledWidth, scaledHeight) -> {
-            if (!isXaeroScreen(screen)) {
-                return;
-            }
-            ScreenKeyboardEvents.allowKeyPress(screen).register((open, keyCode, scanCode, modifiers) ->
-                    !(isMapOpen(open) && handleKey(open, keyCode, scanCode, InputConstants.PRESS)));
-            ScreenKeyboardEvents.allowKeyRelease(screen).register((open, keyCode, scanCode, modifiers) ->
-                    !(isMapOpen(open) && handleKey(open, keyCode, scanCode, InputConstants.RELEASE)));
-        });
-    }
-    *///?}
     // The same registration from 1.21.9, where the key callbacks take a KeyEvent -- two methods for the same reason as MapFilterOverlay register().
-    //? if fabric && >=1.21.9 {
-    /*public static void registerScreenHandlers() {
-        ScreenEvents.AFTER_INIT.register((client, screen, scaledWidth, scaledHeight) -> {
-            if (!isXaeroScreen(screen)) {
-                return;
-            }
-            ScreenKeyboardEvents.allowKeyPress(screen).register((open, event) ->
-                    !(isMapOpen(open) && handleKey(open, event.key(), event.scancode(), InputConstants.PRESS)));
-            ScreenKeyboardEvents.allowKeyRelease(screen).register((open, event) ->
-                    !(isMapOpen(open) && handleKey(open, event.key(), event.scancode(), InputConstants.RELEASE)));
-        });
-    }
-    *///?}
-    //? if neoforge {
     // A key was pressed while some screen is open: the editor's only way in.
     public static void onScreenKeyPressed(ScreenEvent.KeyPressed.Pre event) {
         if (isMapOpen(event.getScreen())
@@ -306,7 +198,6 @@ public final class RoadEditHandler {
             event.setCanceled(true);
         }
     }
-    //?}
 
     /**
      * Runs one key against the editor. Returns whether the editor used it, which decides if the screen is allowed to see it.
@@ -325,11 +216,7 @@ public final class RoadEditHandler {
         }
 
         // 1.21.9 made KeyMapping matches take the key event record, so it is built here. The dispatch keeps int parameters because it compares the key against a dozen constants, and a condition at each would be a dozen chances to invert one.
-        //? if >=1.21.9 {
-        /*if (TOGGLE_EDIT.matches(new KeyEvent(key, scanCode, 0))) {
-        *///?} else {
         if (TOGGLE_EDIT.matches(key, scanCode)) {
-        //?}
             RoadEditSession.toggle();
             HowToGo.logInfo("[HowToGo] road editing {}",
                     RoadEditSession.isActive() ? "enabled" : "disabled");
@@ -369,11 +256,7 @@ public final class RoadEditHandler {
             // Closed. Same shape as the one-way binding: a bare letter acting on the selection the
             // editor owns. B for blocked -- O is taken, and a closed road is blocked, not reversed.
             safely("toggle closed", RoadEditSession::toggleClosed);
-        //? if >=1.21.9 {
-        /*} else if (LINES.matches(new KeyEvent(key, scanCode, 0))) {
-        *///?} else {
         } else if (LINES.matches(key, scanCode)) {
-        //?}
             // The lines are a property of the network rather than of whatever is selected, so this opens on the map itself and needs no selection first. Deferred to the next tick like every screen here.
             safely("edit lines", RoadEditSession::promptLineEditor);
         } else {

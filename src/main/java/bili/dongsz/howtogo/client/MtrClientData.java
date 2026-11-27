@@ -5,11 +5,7 @@ import bili.dongsz.howtogo.RoadConfig;
 import bili.dongsz.howtogo.mtr.Mtr3Data;
 import bili.dongsz.howtogo.mtr.MtrSnapshotData;
 import bili.dongsz.howtogo.road.RoadClass;
-//? if fabric {
-/*import net.fabricmc.loader.api.FabricLoader;
-*///?} else {
-import net.neoforged.fml.ModList;
-//?}
+import net.minecraftforge.fml.ModList;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -967,11 +963,7 @@ public final class MtrClientData {
      */
     private static boolean mtrLoaded() {
         try {
-            //? if fabric {
-        /*return FabricLoader.getInstance().isModLoaded(MOD_ID);
-        *///?} else {
         return ModList.get() != null && ModList.get().isLoaded(MOD_ID);
-        //?}
         } catch (RuntimeException | LinkageError notBootstrapped) {
             return false;
         }

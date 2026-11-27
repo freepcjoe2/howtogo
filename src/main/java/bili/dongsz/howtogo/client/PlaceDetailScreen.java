@@ -12,10 +12,6 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 // 1.21.9 bundled mouse coordinates and the button into a record, the way RoadNameScreen unpacks it.
-//? if >=1.21.9 {
-/*import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.client.input.MouseButtonInfo;
-*///?}
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 
@@ -398,14 +394,7 @@ public final class PlaceDetailScreen extends Screen implements ParentBackdrop {
 
 
     @Override
-    //? if >=1.21.9 {
-    /*public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
-        double mouseX = event.x();
-        double mouseY = event.y();
-        int button = event.button();
-    *///?} else {
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-    //?}
         if (button == MouseButton.LEFT) {
             // The drawn buttons first: they are not widgets, so this is their only chance at the click, and a
             // press on one must not also move the caret under it.
@@ -431,12 +420,7 @@ public final class PlaceDetailScreen extends Screen implements ParentBackdrop {
             // Anywhere else leaves the description; a click on the tags box is handled by the widget itself.
             descriptionFocused = false;
         }
-        //? if >=1.21.9 {
-            /*return super.mouseClicked(new MouseButtonEvent(mouseX, mouseY,
-                    new MouseButtonInfo(button, 0)), false);
-            *///?} else {
             return super.mouseClicked(mouseX, mouseY, button);
-            //?}
     }
 
     @Override
@@ -444,14 +428,8 @@ public final class PlaceDetailScreen extends Screen implements ParentBackdrop {
     // entry so the body below reads the same either way, as RoadNameScreen does. The paste shortcut is
     // unpacked in the same place: 1.20.1-1.21.8 answer Screen.isPaste(keyCode), 1.21.9+ answer
     // KeyEvent.isPaste(), and the field itself cannot ask either question without a version branch.
-    //? if >=1.21.9 {
-    /*public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
-        int keyCode = event.key();
-        boolean paste = event.isPaste();
-    *///?} else {
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
         boolean paste = Screen.isPaste(keyCode);
-    //?}
         // Tab is the only way the two fields trade focus: a plain Screen has no tab order, and without this
         // the description could never be reached from the widgets.
         if (keyCode == InputConstants.KEY_TAB) {
@@ -479,47 +457,26 @@ public final class PlaceDetailScreen extends Screen implements ParentBackdrop {
         if (descriptionFocused && description.keyPressed(this.font, keyCode)) {
             return true;
         }
-        //? if >=1.21.9 {
-        /*return super.keyPressed(event);
-        *///?} else {
         return super.keyPressed(keyCode, scanCode, modifiers);
-        //?}
     }
 
     @Override
     // 1.21.9 bundled committed characters into CharacterEvent, the same input-record change that renamed
     // the key and mouse events. The field takes an int either way.
-    //? if >=1.21.9 {
-    /*public boolean charTyped(net.minecraft.client.input.CharacterEvent event) {
-        if (descriptionFocused) {
-            return description.charTyped(event.codepoint());
-        }
-        return super.charTyped(event);
-    }
-    *///?} else {
     public boolean charTyped(char codePoint, int modifiers) {
         if (descriptionFocused) {
             return description.charTyped(codePoint);
         }
         return super.charTyped(codePoint, modifiers);
     }
-    //?}
 
     @Override
-    //? if >=1.20.2 {
-    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-    //?} else {
-    /*public boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
-    *///?}
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
         if (description.contains(mouseX, mouseY)) {
             description.scroll(this.font, scrollY);
             return true;
         }
-        //? if >=1.20.2 {
-        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
-        //?} else {
-        /*return super.mouseScrolled(mouseX, mouseY, scrollY);
-        *///?}
+        return super.mouseScrolled(mouseX, mouseY, scrollY);
     }
 
     @Override
@@ -528,11 +485,7 @@ public final class PlaceDetailScreen extends Screen implements ParentBackdrop {
     }
 
     @Override
-    //? if >=1.20.2 {
-    public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-    //?} else {
-    /*public void renderBackground(GuiGraphics graphics) {
-    *///?}
+    public void renderBackground(GuiGraphics graphics) {
     }
 
 

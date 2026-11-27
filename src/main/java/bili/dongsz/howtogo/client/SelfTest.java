@@ -927,14 +927,8 @@ public final class SelfTest {
 
             server = WebMapServer.start(() -> reading, freePort());
             // Java 17's HttpClient is not AutoCloseable and the 1.20.1 and 1.20.4 nodes are Java 17 -- the same boundary as the rest of the Java-version differences. The probing body is one method either way; only the statement around it differs.
-            //? if >=1.20.5 {
-            try (HttpClient client = newClient()) {
-                return probeWebMap(client, server, network, reading, autoSegments);
-            }
-            //?} else {
-            /*HttpClient client = newClient();
+            HttpClient client = newClient();
             return probeWebMap(client, server, network, reading, autoSegments);
-            *///?}
         } catch (IOException | RuntimeException failed) {
             // Most likely here: no port could be bound, or the JDK's HTTP module is not in the launcher's graph. Both are worth the whole line the command gives them.
             return new Result("command.howtogo.selftest.check.webmap", false,

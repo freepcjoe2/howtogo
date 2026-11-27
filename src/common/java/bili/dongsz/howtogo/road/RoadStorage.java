@@ -46,58 +46,83 @@ public final class RoadStorage {
             if (dto == null) {
                 return network;
             }
-            if (dto.version > FORMAT_VERSION) {
-                // Written by a newer build: read it anyway -- the fields this version knows are still there -- but say so, because the next save writes only what this version understands.
-                HowToGo.LOGGER.warn("[HowToGo] {} says version {} and this build writes {}; reading "
-                                + "the fields it knows", file.getFileName(), dto.version,
-                        FORMAT_VERSION);
-            }
-            int rejected = 0;
-            int duplicates = 0;
-            if (dto.nodes != null) {
-                for (NodeDto n : dto.nodes) {
-                    // A negative id is not an id: -1 is NO_NODE. Loading one built a node the router could never route through, so the road looked fine and could never be travelled.
-                    if (n.id < 0) {
-                        rejected++;
-                        continue;
-                    }
-                    // Ids are the network's keys, so a repeated one used to overwrite: the first node, with its position and its name, disappeared.
-                    if (network.node(n.id) != null) {
-                        duplicates++;
-                        continue;
-                    }
-                    RoadNode node = new RoadNode(n.id, n.x, n.y, n.z, parseType(n.type), n.name);
-                    // Absent in files written before place kinds existed, and reads back as PLACE. Whether a node is a place at all is its type, not this field.
-                    node.setPlaceKind(PlaceKind.byId(n.placeKind));
-                    network.putNode(node);
-                }
-            }
-            if (dto.segments != null) {
-                for (SegmentDto s : dto.segments) {
-                    if (s.id < 0) {
-                        rejected++;
-                        continue;
-                    }
-                    if (network.segment(s.id) != null) {
-                        duplicates++;
-                        continue;
-                    }
-                    network.putSegment(toSegment(s));
-                }
-            }
-            if (rejected > 0 || duplicates > 0) {
-                HowToGo.LOGGER.warn("[HowToGo] {} held {} entr(ies) with an unusable id and {} with a "
-                                + "repeated one; those were dropped rather than allowed to overwrite "
-                                + "what they collided with",
-                        file.getFileName(), rejected, duplicates);
-            }
-            HowToGo.logInfo("[HowToGo] loaded {} nodes / {} segments from {}",
-                    network.nodeCount(), network.segmentCount(), file.getFileName());
+            return fromDto(dto, file.getFileName().toString());
         } catch (IOException | JsonSyntaxException e) {
             HowToGo.LOGGER.error("[HowToGo] could not read {}; starting empty", file, e);
             // A file that does not parse cannot be used, but must not be destroyed by the next autosave: a truncated file still holds roads. Move it aside instead.
             quarantine(file);
         }
+        return network;
+    }
+
+    /**
+     * Parses a road network JSON string strictly for sync and transfer validation.
+     * Throws {@link IllegalArgumentException} when the text is blank, malformed, or does not represent a JSON object.
+     */
+    public static RoadNetwork parseJson(String json) {
+        if (json == null || json.isBlank()) {
+            throw new IllegalArgumentException("empty road network JSON");
+        }
+        try {
+            NetworkDto dto = GSON.fromJson(json, NetworkDto.class);
+            if (dto == null) {
+                throw new IllegalArgumentException("empty road network JSON");
+            }
+            return fromDto(dto, "<sync>");
+        } catch (JsonSyntaxException e) {
+            throw new IllegalArgumentException("malformed road network JSON: " + e.getMessage(), e);
+        }
+    }
+
+    private static RoadNetwork fromDto(NetworkDto dto, String sourceName) {
+        RoadNetwork network = new RoadNetwork();
+        if (dto.version > FORMAT_VERSION) {
+            // Written by a newer build: read it anyway -- the fields this version knows are still there -- but say so, because the next save writes only what this version understands.
+            HowToGo.LOGGER.warn("[HowToGo] {} says version {} and this build writes {}; reading "
+                            + "the fields it knows", sourceName, dto.version,
+                    FORMAT_VERSION);
+        }
+        int rejected = 0;
+        int duplicates = 0;
+        if (dto.nodes != null) {
+            for (NodeDto n : dto.nodes) {
+                // A negative id is not an id: -1 is NO_NODE. Loading one built a node the router could never route through, so the road looked fine and could never be travelled.
+                if (n.id < 0) {
+                    rejected++;
+                    continue;
+                }
+                // Ids are the network's keys, so a repeated one used to overwrite: the first node, with its position and its name, disappeared.
+                if (network.node(n.id) != null) {
+                    duplicates++;
+                    continue;
+                }
+                RoadNode node = new RoadNode(n.id, n.x, n.y, n.z, parseType(n.type), n.name);
+                // Absent in files written before place kinds existed, and reads back as PLACE. Whether a node is a place at all is its type, not this field.
+                node.setPlaceKind(PlaceKind.byId(n.placeKind));
+                network.putNode(node);
+            }
+        }
+        if (dto.segments != null) {
+            for (SegmentDto s : dto.segments) {
+                if (s.id < 0) {
+                    rejected++;
+                    continue;
+                }
+                if (network.segment(s.id) != null) {
+                    duplicates++;
+                    continue;
+                }
+                network.putSegment(toSegment(s));
+            }
+        }
+        if (rejected > 0 || duplicates > 0) {
+            HowToGo.LOGGER.warn("[HowToGo] {} held {} entr(ies) with an unusable id and {} with a "
+                            + "repeated one; those were dropped rather than allowed to overwrite "
+                            + "what they collided with",
+                    sourceName, rejected, duplicates);
+        }
+        HowToGo.logInfo("[HowToGo] loaded {} nodes / {} segments from {}",
+                network.nodeCount(), network.segmentCount(), sourceName);
         return network;
     }
 
@@ -119,6 +144,63 @@ public final class RoadStorage {
      * Writing straight onto the target means an interrupted save leaves the only copy truncated and load starts empty -- losing the map rather than the edit in flight. So the bytes go to a neighbouring .part file and the target is replaced by a rename, which a filesystem performs in one step.
      * The move is attempted atomically and falls back to a plain replace, because atomic moves are a filesystem capability, not a guarantee; the fallback is the old behaviour, better a save that can be interrupted than none.
      */
+    /** Serializes a road network to the same JSON format written to disk. */
+    public static String toJson(RoadNetwork network) {
+        NetworkDto dto = toDto(network);
+        return GSON.toJson(dto);
+    }
+
+    private static NetworkDto toDto(RoadNetwork network) {
+        NetworkDto dto = new NetworkDto();
+        dto.version = FORMAT_VERSION;
+        dto.nodes = new ArrayList<>(network.nodeCount());
+        dto.segments = new ArrayList<>(network.segmentCount());
+
+        for (RoadNode node : network.nodes()) {
+            NodeDto n = new NodeDto();
+            n.id = node.id();
+            n.x = node.x();
+            n.y = node.y();
+            n.z = node.z();
+            n.type = node.type().name();
+            n.name = node.name();
+            n.placeKind = node.placeKind().name();
+            dto.nodes.add(n);
+        }
+        for (RoadSegment segment : network.segments()) {
+            SegmentDto s = new SegmentDto();
+            s.id = segment.id();
+            s.roadClass = segment.roadClass().name();
+            s.category = segment.category().id();
+            s.number = segment.number();
+            s.from = segment.fromNode();
+            s.to = segment.toNode();
+            s.direction = segment.direction().name();
+            s.closed = segment.closed();
+            s.y = segment.y();
+            s.layer = segment.layer();
+            s.name = segment.name();
+            s.xs = new int[segment.vertexCount()];
+            s.zs = new int[segment.vertexCount()];
+            for (int i = 0; i < segment.vertexCount(); i++) {
+                s.xs[i] = segment.x(i);
+                s.zs[i] = segment.z(i);
+            }
+            RoadCurve curve = segment.curve();
+            if (curve != null) {
+                // The display line travels with the road it belongs to. Optional and absent when there is none, so a file without curves is byte-for-byte what the old one wrote.
+                double[][] points = new double[curve.size()][2];
+                for (int i = 0; i < curve.size(); i++) {
+                    points[i][0] = curve.x(i);
+                    points[i][1] = curve.z(i);
+                }
+                s.curve = points;
+            }
+            dto.segments.add(s);
+        }
+        return dto;
+    }
+
     public static boolean save(Path file, RoadNetwork network) {
         if (file == null) {
             return false;
@@ -126,53 +208,7 @@ public final class RoadStorage {
         Path partial = file.resolveSibling(file.getFileName() + PARTIAL_SUFFIX);
         try {
             Files.createDirectories(file.getParent());
-            NetworkDto dto = new NetworkDto();
-            dto.version = FORMAT_VERSION;
-            dto.nodes = new ArrayList<>(network.nodeCount());
-            dto.segments = new ArrayList<>(network.segmentCount());
-
-            for (RoadNode node : network.nodes()) {
-                NodeDto n = new NodeDto();
-                n.id = node.id();
-                n.x = node.x();
-                n.y = node.y();
-                n.z = node.z();
-                n.type = node.type().name();
-                n.name = node.name();
-                n.placeKind = node.placeKind().name();
-                dto.nodes.add(n);
-            }
-            for (RoadSegment segment : network.segments()) {
-                SegmentDto s = new SegmentDto();
-                s.id = segment.id();
-                s.roadClass = segment.roadClass().name();
-                s.category = segment.category().id();
-                s.number = segment.number();
-                s.from = segment.fromNode();
-                s.to = segment.toNode();
-                s.direction = segment.direction().name();
-                s.closed = segment.closed();
-                s.y = segment.y();
-                s.layer = segment.layer();
-                s.name = segment.name();
-                s.xs = new int[segment.vertexCount()];
-                s.zs = new int[segment.vertexCount()];
-                for (int i = 0; i < segment.vertexCount(); i++) {
-                    s.xs[i] = segment.x(i);
-                    s.zs[i] = segment.z(i);
-                }
-                RoadCurve curve = segment.curve();
-                if (curve != null) {
-                    // The display line travels with the road it belongs to. Optional and absent when there is none, so a file without curves is byte-for-byte what the old one wrote.
-                    double[][] points = new double[curve.size()][2];
-                    for (int i = 0; i < curve.size(); i++) {
-                        points[i][0] = curve.x(i);
-                        points[i][1] = curve.z(i);
-                    }
-                    s.curve = points;
-                }
-                dto.segments.add(s);
-            }
+            NetworkDto dto = toDto(network);
 
             try (Writer writer = Files.newBufferedWriter(partial, StandardCharsets.UTF_8)) {
                 GSON.toJson(dto, writer);

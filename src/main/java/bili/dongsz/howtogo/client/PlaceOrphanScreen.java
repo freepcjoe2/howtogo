@@ -4,10 +4,6 @@ import bili.dongsz.howtogo.place.PlaceKey;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 // 1.21.9 bundled mouse coordinates and the button into a record.
-//? if >=1.21.9 {
-/*import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.client.input.MouseButtonInfo;
-*///?}
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 
@@ -137,14 +133,7 @@ public final class PlaceOrphanScreen extends Screen {
     // ------------------------------------------------------------------- input
 
     @Override
-    //? if >=1.21.9 {
-    /*public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
-        double mouseX = event.x();
-        double mouseY = event.y();
-        int button = event.button();
-    *///?} else {
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-    //?}
         if (button == MouseButton.LEFT) {
             // The footer is drawn, not a widget, so this is its only chance to see a click.
             for (PanelButton candidate : buttons) {
@@ -165,20 +154,11 @@ public final class PlaceOrphanScreen extends Screen {
             // Any other press disarms: a confirmation belongs to the row it was armed on.
             armedKey = null;
         }
-        //? if >=1.21.9 {
-        /*return super.mouseClicked(new MouseButtonEvent(mouseX, mouseY,
-                new MouseButtonInfo(button, 0)), false);
-        *///?} else {
         return super.mouseClicked(mouseX, mouseY, button);
-        //?}
     }
 
     @Override
-    //? if >=1.20.2 {
-    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-    //?} else {
-    /*public boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
-    *///?}
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
         if (mouseX >= listX && mouseX < listX + listW && mouseY >= listY && mouseY < listY + listH) {
             int step = (int) Math.signum(scrollY);
             if (step != 0) {
@@ -186,11 +166,7 @@ public final class PlaceOrphanScreen extends Screen {
                 return true;
             }
         }
-        //? if >=1.20.2 {
-        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
-        //?} else {
-        /*return super.mouseScrolled(mouseX, mouseY, scrollY);
-        *///?}
+        return super.mouseScrolled(mouseX, mouseY, scrollY);
     }
 
     /** The row under the pointer, or -1. */
@@ -238,11 +214,7 @@ public final class PlaceOrphanScreen extends Screen {
 
 
     @Override
-    //? if >=1.20.2 {
-    public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-    //?} else {
-    /*public void renderBackground(GuiGraphics graphics) {
-    *///?}
+    public void renderBackground(GuiGraphics graphics) {
         // The edge and sheet are drawn in renderBackground so everything render() draws afterwards lands on the panel. Both use the window's own opacity, so the panel arrives over the map instead of appearing on it.
         graphics.fill(panelX - 1, panelY - 1, panelX + panelW + 1, panelY + panelH + 1,
                 UiMotion.fade(UiTheme.windowEdge(), surface));
@@ -259,9 +231,7 @@ public final class PlaceOrphanScreen extends Screen {
         // The card travels as one piece, pushed before either background path so the sheet and edge move with the rows.
         UiMotion.pushFrame(graphics, 0.0F, motion.offsetY(UiMotion.RISE, UiMotion.FALL));
         // 1.20.2 is where the game began drawing a screen's background from Screen.render itself; 1.20.1 asks for the edge and sheet here.
-        //? if <1.20.2 {
-        /*renderBackground(graphics);
-        *///?}
+        renderBackground(graphics);
         super.render(graphics, mouseX, mouseY, partialTick);
 
         listScroll = clampScroll(listScroll);

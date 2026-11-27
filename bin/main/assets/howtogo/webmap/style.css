@@ -1,0 +1,604 @@
+/*
+ * style.css -- the browser map's chrome.
+ *
+ * Two rules govern this file. Everything is a plain hex or rgba() colour, because
+ * html2canvas 1.4.1 -- which the export uses -- throws on oklch() and color-mix()
+ * rather than degrading, and it parses the document's stylesheets. And nothing here
+ * styles map content: the roads, markers and labels are painted on the canvas, so what
+ * you see on screen and what lands in the PNG cannot drift apart.
+ *
+ * The page has the same two palettes as the game's own interfaces. The dark one is what
+ * the page has always looked like, moved into variables and otherwise untouched; the
+ * white one is keyed off :root[data-theme="light"], which app.js sets from the theme in
+ * the roads payload. The white palette is the game's white palette -- Google Maps' light
+ * interface, which is where the in-game one comes from -- so the browser map and the map
+ * drawn over the world are the same picture in the same colours: #F1F3F4 land, #DADCE0
+ * hairlines, #202124 text, #5F6368 for the second rank, #1967D2 for anything that can be
+ * acted on. The dark palette is not restyled by any of this: a second theme is an
+ * addition to the first, not a reason to change it.
+ *
+ * The names in this file are the page's own; the map's colours live in js/render.js.
+ */
+
+:root {
+  color-scheme: dark;
+  --bg: #101418;
+  --panel: #161c23;
+  --panel-2: #1b2430;
+  --line: #232c37;
+  --text: #e8edf2;
+  --muted: #9fb0c0;
+  --accent: #3fd07a;
+  --accent-dim: #2a7d4c;
+  --danger: #ff6b6b;
+  --warn: #ffc857;
+  --font: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
+
+  /*
+   * The colours used once or twice below. They are variables for the same reason as the ones
+   * above: the white style has to replace every one of them, and a literal left in a rule is a
+   * rule the white style cannot reach.
+   */
+  --button-hover: #202a35;
+  --hover-tint: rgba(255, 255, 255, 0.04);
+  --toolbar-bg: rgba(16, 20, 24, 0.86);
+  --banner-bg: rgba(16, 20, 24, 0.94);
+  --toast-bg: rgba(22, 28, 35, 0.96);
+  --primary-ink: #e8edf2;
+  --primary-ink-hover: #08110c;
+  --danger-ink: #ffd9d9;
+  --warn-ink: #ffeec4;
+  --swatch-edge: #0b0f14;
+  --favorite: #ffc857;
+  --card-shadow: rgba(0, 0, 0, 0.45);
+  --tag-bg: #202a35;
+  --tag-edge: #2c3a4a;
+}
+
+/*
+ * The white style.
+ *
+ * Sheets are white on the pale grey page rather than black on near-black, and the hairline is
+ * Google's #DADCE0. Text keeps the ranks the dark style uses -- the page means different things
+ * by them -- but takes Google's greys: #202124 is primary, #5F6368 the second rank. The accent is
+ * Google blue #1967D2 instead of the dark style's green because that is the colour the game's own
+ * white theme uses for anything you can act on, and the darker of Google's two blues is the one
+ * that still reads as eight-pixel text on a white sheet. The primary button's face goes one step
+ * darker still (#174EA6) so its white label has room, with the accent itself as the hover.
+ * Danger and warning are the light theme's red and amber: the neon pair in the dark palette is
+ * legible on near-black and muddy on white.
+ */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #F1F3F4;
+  --panel: #FFFFFF;
+  --panel-2: #F1F3F4;
+  --line: #DADCE0;
+  --text: #202124;
+  --muted: #5F6368;
+  --accent: #1967D2;
+  --accent-dim: #174EA6;
+  --danger: #D93025;
+  --warn: #B06000;
+  --button-hover: #E8EAED;
+  --hover-tint: rgba(32, 33, 36, 0.06);
+  --toolbar-bg: rgba(255, 255, 255, 0.92);
+  --banner-bg: rgba(255, 255, 255, 0.97);
+  --toast-bg: rgba(255, 255, 255, 0.98);
+  --primary-ink: #FFFFFF;
+  --primary-ink-hover: #FFFFFF;
+  --danger-ink: #D93025;
+  --warn-ink: #B06000;
+  --swatch-edge: #BDC1C6;
+  --favorite: #F9AB00;
+  --card-shadow: rgba(60, 64, 67, 0.24);
+  --tag-bg: #E8EAED;
+  --tag-edge: #DADCE0;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* --- header ------------------------------------------------------------------- */
+
+.topbar {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.topbar h1 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.world-line {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* --- layout ------------------------------------------------------------------- */
+
+.layout {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.map-area {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  background: var(--bg);
+}
+
+#map {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+
+#map.dragging {
+  cursor: grabbing;
+}
+
+/* --- map toolbar -------------------------------------------------------------- */
+
+.map-toolbar {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--toolbar-bg);
+}
+
+button {
+  padding: 5px 11px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--accent-dim);
+  background: var(--button-hover);
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+button.primary {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+  color: var(--primary-ink);
+  font-weight: 600;
+}
+
+button.primary:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--primary-ink-hover);
+}
+
+button.wide {
+  width: 100%;
+  padding: 9px 12px;
+  font-size: 14px;
+}
+
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+}
+
+.map-toolbar .toggle {
+  border: 1px solid transparent;
+}
+
+.toggle:hover {
+  background: var(--hover-tint);
+}
+
+input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+/* --- side panel --------------------------------------------------------------- */
+
+.side {
+  width: 306px;
+  flex: 0 0 306px;
+  padding: 12px;
+  overflow-y: auto;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+}
+
+.panel {
+  margin-bottom: 16px;
+}
+
+.panel h2 {
+  margin: 0 0 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.hint {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.row:hover {
+  background: var(--hover-tint);
+}
+
+.swatch {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 12px;
+  border: 1px solid var(--swatch-edge);
+  border-radius: 3px;
+}
+
+.row-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row-count {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.muted {
+  margin: 0;
+  color: var(--muted);
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 10px;
+  margin: 0;
+}
+
+.stats dt {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.stats dd {
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+/* --- messages ----------------------------------------------------------------- */
+
+.banner {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  max-width: min(460px, 60%);
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-left-width: 3px;
+  border-radius: 8px;
+  background: var(--banner-bg);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.banner-error {
+  border-left-color: var(--danger);
+  color: var(--danger-ink);
+}
+
+.banner-info {
+  border-left-color: var(--warn);
+  color: var(--warn-ink);
+}
+
+.banner-ok {
+  border-left-color: var(--accent);
+}
+
+.toast {
+  position: absolute;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(520px, 80%);
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--toast-bg);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.toast-error {
+  border-color: var(--danger);
+  color: var(--danger-ink);
+}
+
+.toast-warn {
+  border-color: var(--warn);
+  color: var(--warn-ink);
+}
+
+.toast-ok {
+  border-color: var(--accent-dim);
+}
+
+/* --- the place card ----------------------------------------------------------- */
+
+/*
+ * The card is chrome, not map content: it is HTML over the canvas, styled here, so both themes reach
+ * it through the same variables as the rest of the page. It is deliberately not part of the export --
+ * the export draws its own caption around a canvas -- so nothing here has to be reproduced in
+ * app.js's inline export styles.
+ *
+ * Long descriptions scroll inside the card rather than stretching it over the map, and keep their
+ * newlines (`pre-wrap`): a place's description is multiline plain text in the game and is read the
+ * same way here.
+ */
+.place-card {
+  position: absolute;
+  z-index: 5;
+  width: 290px;
+  max-width: calc(100% - 24px);
+  padding: 10px 12px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 6px 20px var(--card-shadow);
+}
+
+.place-card[hidden] {
+  display: none;
+}
+
+.place-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.place-card-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.place-card-fav {
+  flex: 0 0 auto;
+  color: var(--favorite);
+  font-size: 14px;
+  line-height: 1;
+}
+
+.place-card-fav[hidden] {
+  display: none;
+}
+
+.place-card-close {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+}
+
+.place-card-close:hover:not(:disabled) {
+  border-color: var(--line);
+  background: var(--button-hover);
+  color: var(--text);
+}
+
+.place-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.place-card-source {
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--text);
+  font-size: 11px;
+}
+
+.place-card-source[hidden] {
+  display: none;
+}
+
+.place-card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.place-card-tags[hidden] {
+  display: none;
+}
+
+.place-tag {
+  padding: 1px 7px;
+  border: 1px solid var(--tag-edge);
+  border-radius: 999px;
+  background: var(--tag-bg);
+  color: var(--text);
+  font-size: 11px;
+}
+
+.place-card-desc {
+  margin: 8px 0 0;
+  max-height: 120px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.place-card-desc.muted {
+  color: var(--muted);
+}
+
+.place-card-status {
+  margin: 6px 0 0;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.place-card-status[hidden] {
+  display: none;
+}
+
+.place-card-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+.place-card-actions button[hidden] {
+  display: none;
+}
+
+.place-card-full {
+  border-color: var(--accent-dim);
+  color: var(--accent);
+}
+
+.place-card-full:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--button-hover);
+}
+
+/* --- status bar --------------------------------------------------------------- */
+
+.statusbar {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 5px 14px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.status-hover {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+}
+
+/* --- narrow windows ----------------------------------------------------------- */
+
+@media (max-width: 820px) {
+  .layout {
+    flex-direction: column;
+  }
+
+  .side {
+    width: auto;
+    flex: 0 0 45%;
+    border-left: none;
+    border-top: 1px solid var(--line);
+  }
+
+  .statusbar {
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    white-space: normal;
+  }
+}

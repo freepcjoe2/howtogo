@@ -12,23 +12,9 @@ The mod provides Minecraft with a complete road network system, allowing players
 
 ## 支持版本
 
-|         | Fabric | NeoForge |
-|---------|--------|----------|
-| 1.20.1  | ✔      | -        |
-| 1.20.4  | ✔      | ✔        |
-| 1.20.6  | ✔      | ✔        |
-| 1.21.1  | ✔      | ✔        |
-| 1.21.4  | ✔      | ✔        |
-| 1.21.6  | ✔      | ✔        |
-| 1.21.8  | ✔      | ✔        |
-| 1.21.11 | ✔      | ✔        |
-| 26.1    | ✔      | ✔        |
-| 26.2    | ✔      | ✔        |
-| 26.3    | ✔      | ✔        |
-
-`✔` = 已支持，`-` = 不计划支持。
-
-Forge 已从仓库移除，不再计划支持；原因见 `MIGRATION.md` 的 Forge: removed from the repository 一节。
+|         | Forge |
+|---------|-------|
+| 1.20.1  | ✔ (47.4.13+) |
 
 ## 前置
 
@@ -41,22 +27,34 @@ Forge 已从仓库移除，不再计划支持；原因见 `MIGRATION.md` 的 For
 | MCPhone           | 可选     | 手机里多一个「问道导航」应用 |
 | RoadWeaver        | 可选     | 读取它的路网数据       |
 
-装了 Xaero's Minimap 时，可以选择把导航的地图部分画到它上面：配置项 `map_display_mode`
-（游戏内：`config/howtogo-client.toml` 的 NeoForge 配置界面）设为 `xaero_minimap` 即可。
+装了 Xaero's Minimap（针对 **26.4.2** 编译）时，可以选择把导航的地图部分画到它上面：配置项 `map_display_mode`
+（`config/howtogo-client.toml`）设为 `xaero_minimap` 即可。
 路线、转向标记与终点会画在小地图上，本模组只留一张精简卡片显示转向箭头、剩余里程与时间、
-进度条。它没装、或者这个构建没有针对它编译时，会自动退回 HUD 面板并写一行日志说明。
+进度条。它没装时会自动退回 HUD 面板并写一行日志说明。
 详见 [docs/map-display-mode.md](docs/map-display-mode.md)。
 
 ## 构建
 
-需要 Gradle 9.5.1 与 Java 25。每个节点单独构建：
+目标环境为 **Minecraft 1.20.1 Forge 47.4.13**，使用 Java 17 编译与运行：
 
-```
-JAVA_HOME=<jdk-25> gradle :1.21.8-neoforge:build
+```powershell
+.\gradlew.bat build
 ```
 
-如果 Gradle 没有自动发现 JDK 17/21/25，追加
-`-Porg.gradle.java.installations.paths=<jdk-17>,<jdk-21>,<jdk-25>`。
+产物位于 `build/libs/howtogo-forge-1.20.1-<mod_version>+1.20.1.jar`。
+
+## 服务端路网同步
+
+本构建内置可选的服务端路网同步（客户端与服务端均为可选；客户端可正常进入未装本模组的服务器）：
+
+- **服务端配置目录**：`<服务端>/config/howtogo/server/`
+  - 将维度路网 JSON 放入该目录即可，例如 `minecraft_overworld.json`（或 `server_network.json`）、`minecraft_the_nether.json`、`minecraft_the_end.json`；也可用 `dimensions.json` 自定义维度 ID 到文件名的映射。
+  - 服务端按 `config/howtogo-common.toml` 中的 `poll_interval_seconds`（默认 5 秒）自动热重载并推送给在线玩家。
+- **游戏内指令**：
+  - `/htg sync`（或 `status`）：查看服务器各维度的路网与同步状态
+  - `/htg sync pull`（或 `accept`）：手动拉取并恢复自动同步
+  - `/htg sync pause`（或 `reset`）：暂停自动同步，防止本地编辑被覆盖
+  - `/htg sync upload`：OP 将当前维度的路网上传到服务端（自动备份 `.bak`）并推送给所有在线玩家
 
 ## 许可
 

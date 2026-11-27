@@ -29,11 +29,7 @@ public final class Screens {
     private Screens() { }
     /** The screen showing now, or null. 26.2 moved this onto the GUI layer. */
     public static Screen current() {
-        //? if >=26.2 {
-        /*return Minecraft.getInstance().gui.screen();
-         *///?} else {
         return Minecraft.getInstance().screen;
-        //?}
     }
 
     /**
@@ -164,19 +160,11 @@ public final class Screens {
      */
     private static void install(Screen screen, boolean handoff) {
         UiMotion.adopt(screen, handoff);
-        //? if >=26.2 {
-        /*Minecraft.getInstance().gui.setScreen(screen);
-         *///?} else {
         Minecraft.getInstance().setScreen(screen);
-        //?}
     }
 
     /** The current screen as mc.screen would read, for callers already holding the game. */
     public static Screen of(Minecraft minecraft) {
-        //? if >=26.2 {
-        /*return minecraft.gui.screen();
-         *///?} else {
         return minecraft.screen;
-        //?}
     }
 }

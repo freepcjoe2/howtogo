@@ -56,11 +56,7 @@ public final class AutoSelfTest {
             // Leave the client up: the rig photographs this screen from outside and a quit would close the window first.
             HowToGo.logInfo("[HowToGo] rig | opening {} for a screenshot",
                     System.getProperty(SCREEN_PROPERTY, "").trim());
-            //? if >=26.2 {
-            /*Minecraft.getInstance().gui.setScreen(screen);
-            *///?} else {
             minecraft.setScreen(screen);
-            //?}
             return;
         }
         report();

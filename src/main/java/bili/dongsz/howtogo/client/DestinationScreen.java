@@ -20,9 +20,6 @@ import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 // 1.21.6 replaced the GUI's PoseStack with JOML's 2D matrix stack.
-//? if >=1.21.6 {
-/*import org.joml.Matrix3x2fStack;
-*///?}
 import com.mojang.math.Axis;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -31,10 +28,6 @@ import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.player.LocalPlayer;
 // 1.21.9 bundled mouse coordinates and the button into a record.
-//? if >=1.21.9 {
-/*import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.client.input.MouseButtonInfo;
-*///?}
 import net.minecraft.network.chat.Component;
 
 import java.util.ArrayList;
@@ -1151,11 +1144,7 @@ public final class DestinationScreen extends Screen {
     // 1.20.2 added the mouse position and the partial tick to this override; 1.20.1 takes only the
     // graphics. Both do nothing here -- the dimming is handled in render so the panel sits between
     // it and the widgets -- so the bodies are the same and only the signature differs.
-    //? if >=1.20.2 {
-    public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-    //?} else {
-    /*public void renderBackground(GuiGraphics graphics) {
-    *///?}
+    public void renderBackground(GuiGraphics graphics) {
         // Dimming is handled in render so the panel sits between it and the widgets, and so the
         // dimming, the sheet and everything on it are faded by one opacity; see #open.
     }
@@ -1523,21 +1512,12 @@ public final class DestinationScreen extends Screen {
             // A rotated label. 1.21.6 moved the GUI matrix stack from a PoseStack to JOML's
             // Matrix3x2fStack: for a 2D translate-and-rotate the two are the same operation under
             // the new name, and the stack is part of GuiGraphics either way.
-            //? if >=1.21.6 {
-            /*Matrix3x2fStack pose = graphics.pose();
-            pose.pushMatrix();
-            pose.translate((float) x, (float) centreY);
-            pose.rotate((float) angle);
-            graphics.drawString(mc.font, name, -width / 2, -4, UiTheme.mapLabel(), false);
-            pose.popMatrix();
-            *///?} else {
             PoseStack pose = graphics.pose();
             pose.pushPose();
             pose.translate(x, centreY, 0.0);
             pose.mulPose(Axis.ZP.rotation(angle));
             graphics.drawString(mc.font, name, -width / 2, -4, UiTheme.mapLabel(), false);
             pose.popPose();
-            //?}
         }
         // The public transport lines' names, last: they are opaque plates in the lines' own colours,
         // so they are offered the room the place names and the road labels have already claimed
@@ -1772,21 +1752,12 @@ public final class DestinationScreen extends Screen {
     private static void drawScaledCardText(GuiGraphics graphics, Font font, String text,
                                            double centreX, double top, int colour, float scale) {
         int width = font.width(text);
-        //? if >=1.21.6 {
-        /*Matrix3x2fStack pose = graphics.pose();
-        pose.pushMatrix();
-        pose.translate((float) centreX, (float) top);
-        pose.scale(scale, scale);
-        graphics.drawString(font, text, -width / 2, 0, colour, false);
-        pose.popMatrix();
-        *///?} else {
         PoseStack pose = graphics.pose();
         pose.pushPose();
         pose.translate(centreX, top, 0.0);
         pose.scale(scale, scale, 1.0F);
         graphics.drawString(font, text, -width / 2, 0, colour, false);
         pose.popPose();
-        //?}
     }
 
     private void drawPickerMap(GuiGraphics graphics, int mouseX, int mouseY) {
@@ -2638,12 +2609,7 @@ public final class DestinationScreen extends Screen {
     // handler, which closes the screen: it walks out one layer at a time -- the details card, then
     // the choice it was made for, and only then the picker itself. A picker that closed on the first
     // ESC after a place was chosen would take the choice away as if it had never been made.
-    //? if >=1.21.9 {
-    /*public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
-        int keyCode = event.key();
-    *///?} else {
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-    //?}
         if (keyCode == InputConstants.KEY_ESCAPE) {
             if (detailsPlace != null) {
                 setDetailsPlace(null);
@@ -2665,11 +2631,7 @@ public final class DestinationScreen extends Screen {
                 return true;
             }
         }
-        //? if >=1.21.9 {
-        /*return super.keyPressed(event);
-        *///?} else {
         return super.keyPressed(keyCode, scanCode, modifiers);
-        //?}
     }
 
     /**
@@ -2682,21 +2644,9 @@ public final class DestinationScreen extends Screen {
     }
 
     @Override
-    //? if >=1.21.9 {
-    /*public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
-        double mouseX = event.x();
-        double mouseY = event.y();
-        int button = event.button();
-    *///?} else {
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-    //?}
         if (button != MouseButton.LEFT) {
-            //? if >=1.21.9 {
-            /*return super.mouseClicked(new MouseButtonEvent(mouseX, mouseY,
-                    new MouseButtonInfo(button, 0)), false);
-            *///?} else {
             return super.mouseClicked(mouseX, mouseY, button);
-            //?}
         }
         // The details card comes before everything else: it lies inside the list column, so a click
         // on one of its controls would otherwise be read as a click on the row behind it, and a
@@ -2822,12 +2772,7 @@ public final class DestinationScreen extends Screen {
                 onClose();
                 return true;
             }
-            //? if >=1.21.9 {
-            /*return super.mouseClicked(new MouseButtonEvent(mouseX, mouseY,
-                    new MouseButtonInfo(button, 0)), false);
-            *///?} else {
             return super.mouseClicked(mouseX, mouseY, button);
-            //?}
         }
         int buttonWidth = footerButtonWidth(footerButtonCount());
         int leftX = rowX;
@@ -2847,12 +2792,7 @@ public final class DestinationScreen extends Screen {
             onClose();
             return true;
         }
-        //? if >=1.21.9 {
-            /*return super.mouseClicked(new MouseButtonEvent(mouseX, mouseY,
-                    new MouseButtonInfo(button, 0)), false);
-            *///?} else {
             return super.mouseClicked(mouseX, mouseY, button);
-            //?}
     }
 
     /**
@@ -3031,14 +2971,7 @@ public final class DestinationScreen extends Screen {
     }
 
     @Override
-    //? if >=1.21.9 {
-    /*public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
-        double mouseX = event.x();
-        double mouseY = event.y();
-        int button = event.button();
-    *///?} else {
     public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
-    //?}
         if (button == MouseButton.LEFT && mapPressed) {
             // Move the centre opposite to the drag, so the map follows the cursor. Both the shown
             // value and the aim move: during a drag the map is the player's hand, so there is nothing
@@ -3063,23 +2996,11 @@ public final class DestinationScreen extends Screen {
             lastDragNanos = now;
             return true;
         }
-        //? if >=1.21.9 {
-            /*return super.mouseDragged(new MouseButtonEvent(mouseX, mouseY,
-                    new MouseButtonInfo(button, 0)), dragX, dragY);
-            *///?} else {
             return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
-            //?}
     }
 
     @Override
-    //? if >=1.21.9 {
-    /*public boolean mouseReleased(MouseButtonEvent event) {
-        double mouseX = event.x();
-        double mouseY = event.y();
-        int button = event.button();
-    *///?} else {
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
-    //?}
         if (button == MouseButton.LEFT && mapPressed) {
             mapPressed = false;
             // A throw that ended with the hand still has no speed: the last drag step is only a
@@ -3106,22 +3027,13 @@ public final class DestinationScreen extends Screen {
             }
             return true;
         }
-        //? if >=1.21.9 {
-            /*return super.mouseReleased(new MouseButtonEvent(mouseX, mouseY,
-                    new MouseButtonInfo(button, 0)));
-            *///?} else {
             return super.mouseReleased(mouseX, mouseY, button);
-            //?}
     }
 
     @Override
     // 1.20.2 split the wheel delta into a horizontal and a vertical component; 1.20.1 passes one.
     // Every use in this mod reads the vertical one, so only the signature and the super call differ.
-    //? if >=1.20.2 {
-    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-    //?} else {
-    /*public boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
-    *///?}
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
         if (insideMap(mouseX, mouseY)) {
             // Zoom about the centre, aimed rather than applied: the radius is chased by
             // stepCamera, so a wheel notch is a movement instead of a cut. The centre is

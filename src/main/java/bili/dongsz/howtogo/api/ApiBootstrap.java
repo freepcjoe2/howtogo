@@ -1,10 +1,7 @@
 package bili.dongsz.howtogo.api;
 
 import bili.dongsz.howtogo.HowToGo;
-// NeoForge posts through a central bus; Fabric has no bus, so only this side needs it.
-//? if neoforge {
-import net.neoforged.neoforge.common.NeoForge;
-//?}
+import net.minecraftforge.common.MinecraftForge;
 
 /**
  * Posts HowToGoRegistrationEvent once, on the first client tick. Called by this mod's own tick listener, so it is not addon API. The guard is a plain field read and write on the client thread; posting every tick would re-run each addon handler 60 times a second.
@@ -23,11 +20,7 @@ public final class ApiBootstrap {
         }
         fired = true;
         try {
-            //? if fabric {
-            /*HowToGoRegistrationEvent.EVENT.invoker().onRegistration(new HowToGoRegistrationEvent());
-            *///?} else {
-            NeoForge.EVENT_BUS.post(new HowToGoRegistrationEvent());
-            //?}
+            MinecraftForge.EVENT_BUS.post(new HowToGoRegistrationEvent());
             HowToGo.logInfo("[HowToGo] api | v{} ready; {} destination source(s) and {} self "
                             + "check(s) contributed by other mods",
                     HowToGoApi.API_VERSION, DestinationSources.registeredCount(),

@@ -17,18 +17,11 @@ import bili.dongsz.howtogo.webmap.WebMapService;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 // 1.21.6 replaced the GUI's PoseStack with JOML's 2D matrix stack.
-//? if >=1.21.6 {
-/*import org.joml.Matrix3x2fStack;
-*///?}
 import com.mojang.math.Axis;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 // 1.21.9 bundled mouse coordinates and the button into a record.
-//? if >=1.21.9 {
-/*import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.client.input.MouseButtonInfo;
-*///?}
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 
@@ -609,14 +602,7 @@ public final class MainScreen extends Screen {
 
 
     @Override
-    //? if >=1.21.9 {
-    /*public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
-        double mouseX = event.x();
-        double mouseY = event.y();
-        int button = event.button();
-    *///?} else {
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-    //?}
         // The details card is on top of the map, so it sees the click first: a press inside
         if (button == MouseButton.LEFT && selectedPlace != null && detailPanel.contains(mouseX, mouseY)) {
             clickDetailPanel(mouseX, mouseY);
@@ -645,23 +631,11 @@ public final class MainScreen extends Screen {
             pressMoved = false;
             return true;
         }
-        //? if >=1.21.9 {
-        /*return super.mouseClicked(new MouseButtonEvent(mouseX, mouseY,
-                new MouseButtonInfo(button, 0)), false);
-        *///?} else {
         return super.mouseClicked(mouseX, mouseY, button);
-        //?}
     }
 
     @Override
-    //? if >=1.21.9 {
-    /*public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
-        double mouseX = event.x();
-        double mouseY = event.y();
-        int button = event.button();
-    *///?} else {
     public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
-    //?}
         if (dragging && button == MouseButton.LEFT) {
             // A gesture that moved is a pan, not a click: recording it would make dragging the map
             if (Math.hypot(mouseX - pressX, mouseY - pressY) > CLICK_SLOP_PX) {
@@ -688,23 +662,11 @@ public final class MainScreen extends Screen {
             lastMouseY = mouseY;
             return true;
         }
-        //? if >=1.21.9 {
-        /*return super.mouseDragged(new MouseButtonEvent(mouseX, mouseY,
-                new MouseButtonInfo(button, 0)), dragX, dragY);
-        *///?} else {
         return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
-        //?}
     }
 
     @Override
-    //? if >=1.21.9 {
-    /*public boolean mouseReleased(MouseButtonEvent event) {
-        double mouseX = event.x();
-        double mouseY = event.y();
-        int button = event.button();
-    *///?} else {
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
-    //?}
         if (dragging && button == MouseButton.LEFT) {
             dragging = false;
             // A throw that ended with the hand still has no speed: the last drag step
@@ -721,12 +683,7 @@ public final class MainScreen extends Screen {
             }
             return true;
         }
-        //? if >=1.21.9 {
-        /*return super.mouseReleased(new MouseButtonEvent(mouseX, mouseY,
-                new MouseButtonInfo(button, 0)));
-        *///?} else {
         return super.mouseReleased(mouseX, mouseY, button);
-        //?}
     }
 
     /**
@@ -734,17 +691,9 @@ public final class MainScreen extends Screen {
      * Zooming about the cursor is what makes a map with no recenter button usable: the place under the pointer stays under it, so a far corner is reachable without dragging the whole map there first.
      */
     @Override
-    //? if >=1.20.2 {
-    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-    //?} else {
-    /*public boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
-    *///?}
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
         if (!insideMap(mouseX, mouseY) || scrollY == 0) {
-            //? if >=1.20.2 {
-            return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
-            //?} else {
-            /*return super.mouseScrolled(mouseX, mouseY, scrollY);
-            *///?}
+            return super.mouseScrolled(mouseX, mouseY, scrollY);
         }
         // The world point under the cursor in the camera being looked at, and the zoom aimed
         double worldX = worldXAt(mouseX);
@@ -861,11 +810,7 @@ public final class MainScreen extends Screen {
 
 
     @Override
-    //? if >=1.20.2 {
-    public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-    //?} else {
-    /*public void renderBackground(GuiGraphics graphics) {
-    *///?}
+    public void renderBackground(GuiGraphics graphics) {
         // The dimming, the sheet and its edge fade with the entrance rather than appearing at full
         graphics.fill(-UiMotion.SCRIM_MARGIN, -UiMotion.SCRIM_MARGIN,
                 this.width + UiMotion.SCRIM_MARGIN, this.height + UiMotion.SCRIM_MARGIN,
@@ -891,9 +836,7 @@ public final class MainScreen extends Screen {
         // The frame is displaced, not only faded: a sheet that appears in place reads as a cut.
         UiMotion.pushFrame(graphics, 0.0F, motion.offsetY(UiMotion.RISE, UiMotion.FALL));
         // 1.20.2 is where Screen.render started drawing the background itself; 1.20.1 has no such
-        //? if <1.20.2 {
-        /*renderBackground(graphics);
-        *///?}
+        renderBackground(graphics);
         super.render(graphics, mouseX, mouseY, partialTick);
         // Shapes first, then every piece of text: a string flushes the vertex buffer this uses
         MapLabelPass mapLabels = drawMap(graphics);
@@ -1321,16 +1264,6 @@ public final class MainScreen extends Screen {
             reserved.add(claim);
 
             // A rotated label. 1.21.6 moved the GUI matrix stack from a PoseStack to JOML's
-            //? if >=1.21.6 {
-            /*Matrix3x2fStack pose = graphics.pose();
-            pose.pushMatrix();
-            pose.translate((float) x, (float) centreY);
-            pose.rotate(angle);
-            pose.scale(factor, factor);
-            graphics.drawString(font, name, -width / 2, -4,
-                    UiMotion.fade(UiTheme.mapLabel(), open), false);
-            pose.popMatrix();
-            *///?} else {
             PoseStack pose = graphics.pose();
             pose.pushPose();
             pose.translate(x, centreY, 0.0);
@@ -1339,7 +1272,6 @@ public final class MainScreen extends Screen {
             graphics.drawString(font, name, -width / 2, -4,
                     UiMotion.fade(UiTheme.mapLabel(), open), false);
             pose.popPose();
-            //?}
         }
         // The transit lines' names last: they are plates in the lines' colours competing for room
         drawLineNames(graphics, reserved, minX, minY, maxX, maxY);
@@ -1522,20 +1454,11 @@ public final class MainScreen extends Screen {
     private void drawScaledCardText(GuiGraphics graphics, String text, double centreX, double top,
                                     int colour, float scale) {
         int width = font.width(text);
-        //? if >=1.21.6 {
-        /*Matrix3x2fStack pose = graphics.pose();
-        pose.pushMatrix();
-        pose.translate((float) centreX, (float) top);
-        pose.scale(scale, scale);
-        graphics.drawString(font, text, -width / 2, 0, colour, false);
-        pose.popMatrix();
-        *///?} else {
         PoseStack pose = graphics.pose();
         pose.pushPose();
         pose.translate(centreX, top, 0.0);
         pose.scale(scale, scale, 1.0F);
         graphics.drawString(font, text, -width / 2, 0, colour, false);
         pose.popPose();
-        //?}
     }
 }

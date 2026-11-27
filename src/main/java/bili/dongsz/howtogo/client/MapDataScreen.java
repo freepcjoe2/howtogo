@@ -6,10 +6,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 // 1.21.9 bundled mouse coordinates and the button into a record.
-//? if >=1.21.9 {
-/*import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.client.input.MouseButtonInfo;
-*///?}
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 
@@ -244,14 +240,7 @@ public final class MapDataScreen extends Screen {
 
 
     @Override
-    //? if >=1.21.9 {
-    /*public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
-        double mouseX = event.x();
-        double mouseY = event.y();
-        int button = event.button();
-    *///?} else {
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-    //?}
         if (button == MouseButton.LEFT) {
             // Drawn buttons get clicks only here, before the list, so a press never reaches the row behind.
             for (PanelButton candidate : buttons) {
@@ -269,20 +258,11 @@ public final class MapDataScreen extends Screen {
                 return true;
             }
         }
-        //? if >=1.21.9 {
-        /*return super.mouseClicked(new MouseButtonEvent(mouseX, mouseY,
-                new MouseButtonInfo(button, 0)), false);
-        *///?} else {
         return super.mouseClicked(mouseX, mouseY, button);
-        //?}
     }
 
     @Override
-    //? if >=1.20.2 {
-    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-    //?} else {
-    /*public boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
-    *///?}
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
         if (mouseX >= listX && mouseX < listX + listW && mouseY >= listY && mouseY < listY + listH) {
             int step = (int) Math.signum(scrollY);
             if (step != 0) {
@@ -290,11 +270,7 @@ public final class MapDataScreen extends Screen {
                 return true;
             }
         }
-        //? if >=1.20.2 {
-        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
-        //?} else {
-        /*return super.mouseScrolled(mouseX, mouseY, scrollY);
-        *///?}
+        return super.mouseScrolled(mouseX, mouseY, scrollY);
     }
 
     private int rowAt(double mouseX, double mouseY) {
@@ -326,11 +302,7 @@ public final class MapDataScreen extends Screen {
 
 
     @Override
-    //? if >=1.20.2 {
-    public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-    //?} else {
-    /*public void renderBackground(GuiGraphics graphics) {
-    *///?}
+    public void renderBackground(GuiGraphics graphics) {
 
         // The edge and sheet are drawn from renderBackground so everything in render lands on top of them.
         graphics.fill(panelX - 1, panelY - 1, panelX + panelW + 1, panelY + panelH + 1,
@@ -350,9 +322,7 @@ public final class MapDataScreen extends Screen {
         UiMotion.pushFrame(graphics, 0.0F, motion.offsetY(UiMotion.RISE, UiMotion.FALL));
 
         // 1.20.1 asks for the background before the parent; 1.20.2 draws it inside Screen.render.
-        //? if <1.20.2 {
-        /*renderBackground(graphics);
-        *///?}
+        renderBackground(graphics);
         super.render(graphics, mouseX, mouseY, partialTick);
 
         int x = panelX + PAD;

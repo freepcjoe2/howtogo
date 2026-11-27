@@ -6,10 +6,6 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 // 1.21.9 bundled mouse coordinates and the button into a record.
-//? if >=1.21.9 {
-/*import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.client.input.MouseButtonInfo;
-*///?}
 import net.minecraft.network.chat.Component;
 
 import java.util.List;
@@ -292,14 +288,7 @@ final class RoadCategoryColorScreen extends Screen implements ParentBackdrop {
 
 
     @Override
-    //? if >=1.21.9 {
-    /*public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
-        double mouseX = event.x();
-        double mouseY = event.y();
-        int button = event.button();
-    *///?} else {
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-    //?}
         if (button == MouseButton.LEFT) {
             for (PanelButton candidate : buttons) {
                 if (candidate.click(mouseX, mouseY)) {
@@ -313,31 +302,17 @@ final class RoadCategoryColorScreen extends Screen implements ParentBackdrop {
                 return true;
             }
         }
-        //? if >=1.21.9 {
-        /*return super.mouseClicked(new MouseButtonEvent(mouseX, mouseY,
-                new MouseButtonInfo(button, 0)), false);
-        *///?} else {
         return super.mouseClicked(mouseX, mouseY, button);
-        //?}
     }
 
     @Override
-    //? if >=1.21.9 {
-    /*public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
-        int keyCode = event.key();
-    *///?} else {
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-    //?}
         // Enter is Done, since the hex field is focused by default; Escape is the game's Cancel.
         if (keyCode == InputConstants.KEY_RETURN || keyCode == InputConstants.KEY_NUMPADENTER) {
             done();
             return true;
         }
-        //? if >=1.21.9 {
-        /*return super.keyPressed(event);
-        *///?} else {
         return super.keyPressed(keyCode, scanCode, modifiers);
-        //?}
     }
 
 
@@ -364,11 +339,7 @@ final class RoadCategoryColorScreen extends Screen implements ParentBackdrop {
      * Nothing, deliberately: the parent is re-rendered from render. Overriding is required, or the inherited body would draw the vanilla backdrop.
      */
     @Override
-    //? if >=1.20.2 {
-    public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-    //?} else {
-    /*public void renderBackground(GuiGraphics graphics) {
-    *///?}
+    public void renderBackground(GuiGraphics graphics) {
     }
 
     @Override

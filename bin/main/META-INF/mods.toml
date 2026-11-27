@@ -1,0 +1,42 @@
+modLoader = "javafml"
+loaderVersion = "${loader_range}"
+license = "MIT"
+
+[[mods]]
+modId = "howtogo"
+version = "${mod_version}"
+displayName = "HowToGo | 问道"
+displayTest = "IGNORE_ALL_VERSION"
+description = '''
+我的世界道路标记与实时导航。
+Road marking and real-time navigation for Minecraft
+'''
+authors = "DongSZ, mc506lw, moshushi_mjs"
+
+[[dependencies.howtogo]]
+modId = "forge"
+mandatory = true
+versionRange = "${forge_range}"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.howtogo]]
+modId = "minecraft"
+mandatory = true
+versionRange = "${minecraft_range}"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.howtogo]]
+modId = "xaeroworldmap"
+mandatory = true
+versionRange = "${xaero_range}"
+ordering = "AFTER"
+side = "CLIENT"
+
+[[dependencies.howtogo]]
+modId = "xaerolib"
+mandatory = ${xaerolib_mandatory}
+versionRange = "${xaerolib_range}"
+ordering = "NONE"
+side = "CLIENT"

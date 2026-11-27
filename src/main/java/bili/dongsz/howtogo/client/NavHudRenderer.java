@@ -9,26 +9,17 @@ import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 // 26.1 moved the vertex-format types into the renderpearl API; this file only ever carried the import and nothing here names VertexFormat.
-//? if <26.1 {
 import com.mojang.blaze3d.vertex.VertexFormat;
-//?}
 // 1.21.6 replaced the GUI's PoseStack with JOML's 2D matrix stack.
-//? if >=1.21.6 {
-/*import org.joml.Matrix3x2fStack;
-*///?}
 import com.mojang.math.Axis;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 // 1.21.9 dissolved RenderStateShard; this file only ever carried the import.
-//? if <1.21.9 {
 import net.minecraft.client.renderer.RenderStateShard;
-//?}
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.util.FormattedCharSequence;
-//? if neoforge {
-import net.neoforged.neoforge.client.event.RenderGuiEvent;
-//?}
+import net.minecraftforge.client.event.RenderGuiEvent;
 
 import static bili.dongsz.howtogo.client.HudDraw.*;
 
@@ -125,25 +116,13 @@ public final class NavHudRenderer {
 
     // The two loaders hand the HUD pass different things.
 // NeoForge posts an event carrying the graphics object; Fabric's HudRenderCallback takes it plus a partial tick. Only the parameter list and where the graphics object comes from differ, so the body is shared. Fabric took a float through 1.20.x and a DeltaTracker from 1.21 on, so the second parameter is a third axis; the three conditions are independent.
-//? if fabric && <1.21 {
-/*public static void onRenderGui(GuiGraphics graphics, float tickDelta) {
-*///?}
-//? if fabric && >=1.21 {
-/*public static void onRenderGui(GuiGraphics graphics, net.minecraft.client.DeltaTracker tickDelta) {
-*///?}
-//? if neoforge {
 public static void onRenderGui(RenderGuiEvent.Post event) {
-//?}
         Minecraft mc = Minecraft.getInstance();
         if (Screens.of(mc) != null || mc.player == null || mc.level == null) {
             return;
         }
         // A trip that has just ended is not a reason to stop drawing: the panel fades out over the next frames, and draw() decides once the slide has advanced. What must not be deferred is the world having gone away.
-        //? if fabric {
-        /*draw(graphics, mc);
-        *///?} else {
         draw(event.getGuiGraphics(), mc);
-        //?}
     }
 
     // -------------------------------------------------------------------- panel
@@ -405,15 +384,6 @@ public static void onRenderGui(RenderGuiEvent.Post event) {
 
             // Road names take the map-label colour rather than the readout's: the map is the backdrop, so a name on it has to sit under the trip text in weight.
             // A rotated label. 1.21.6 moved the GUI matrix stack from a PoseStack to JOML's Matrix3x2fStack: for a 2D translate-and-rotate the two are the same operation under the new name.
-            //? if >=1.21.6 {
-            /*Matrix3x2fStack pose = graphics.pose();
-            pose.pushMatrix();
-            pose.translate((float) x, (float) centreY);
-            pose.rotate((float) angle);
-            graphics.drawString(mc.font, name, -width / 2, -4,
-                    UiMotion.fade(UiTheme.mapLabel(), open), false);
-            pose.popMatrix();
-            *///?} else {
             PoseStack pose = graphics.pose();
             pose.pushPose();
             pose.translate(x, centreY, 0.0);
@@ -421,7 +391,6 @@ public static void onRenderGui(RenderGuiEvent.Post event) {
             graphics.drawString(mc.font, name, -width / 2, -4,
                     UiMotion.fade(UiTheme.mapLabel(), open), false);
             pose.popPose();
-            //?}
         }
     }
 

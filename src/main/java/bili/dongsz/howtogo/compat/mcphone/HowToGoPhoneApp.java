@@ -5,7 +5,7 @@ import com.november.mcphone.api.client.app.IPhoneApp;
 import com.november.mcphone.api.client.ui.IPhonePage;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
-import net.neoforged.fml.ModList;
+import net.minecraftforge.fml.ModList;
 
 import java.util.List;
 
@@ -18,13 +18,13 @@ import java.util.List;
 public final class HowToGoPhoneApp implements IPhoneApp {
 
     /** One app, one id: MCphone keys the icon, page and install record on it. */
-    public static final ResourceLocation ID = ResourceLocation.fromNamespaceAndPath("howtogo", "navigator");
+    public static final ResourceLocation ID = new ResourceLocation("howtogo", "navigator");
 
     /**
      * The icon: the mod's own navigator texture, shared with the pack icon in fabric.mod.json. It stays under textures/item/ because the texture outlived the item.
      */
     private static final ResourceLocation ICON =
-            ResourceLocation.fromNamespaceAndPath("howtogo", "textures/item/navigator.png");
+            new ResourceLocation("howtogo", "textures/item/navigator.png");
 
     /**
      * Public and implicit on purpose: ServiceLoader needs a no-argument constructor, and making it private would silently stop the app from existing.

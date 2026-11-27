@@ -3,12 +3,7 @@ package bili.dongsz.howtogo.client;
 import bili.dongsz.howtogo.RoadConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.level.Level;
-//? if <1.21.9 {
 import net.minecraft.client.multiplayer.ClientLevel;
-//?} else {
-/*import net.minecraft.world.attribute.EnvironmentAttributes;
-import net.minecraft.world.phys.Vec3;
-*///?}
 
 /**
  * The colours this mod's interfaces are drawn in, in one of two palettes.
@@ -102,16 +97,9 @@ public final class UiTheme {
      * brightness multiplier, not darkness), and the 1.21.9+ environment attribute at the world origin.
      * Both carry rain and thunder.
      */
-    //? if <1.21.9 {
     private static float skyBrightness(Level level) {
         return ((ClientLevel) level).getSkyDarken(1.0F);
     }
-    //?} else {
-    /*private static float skyBrightness(Level level) {
-        return level.environmentAttributes()
-                .getValue(EnvironmentAttributes.SKY_LIGHT_FACTOR, Vec3.ZERO);
-    }
-    *///?}
 
     /**
      * The sky's brightness in the world on screen, or -1 when no world is loaded. For the

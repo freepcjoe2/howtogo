@@ -1,11 +1,7 @@
 package bili.dongsz.howtogo.client.xaero;
 
 import bili.dongsz.howtogo.HowToGo;
-//? if fabric {
-/*import net.fabricmc.loader.api.FabricLoader;
-*///?} else {
-import net.neoforged.fml.ModList;
-//?}
+import net.minecraftforge.fml.ModList;
 
 import java.lang.reflect.Method;
 
@@ -115,11 +111,7 @@ public final class XaeroMinimapBridge {
 
     /** Whether Xaero's Minimap itself is loaded, asked of whichever loader this build runs on. */
     private static boolean isMinimapLoaded() {
-        //? if fabric {
-        /*return FabricLoader.getInstance().isModLoaded(MINIMAP_MOD_ID);
-        *///?} else {
         return ModList.get().isLoaded(MINIMAP_MOD_ID);
-        //?}
     }
 
     /**

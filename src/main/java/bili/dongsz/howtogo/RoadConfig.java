@@ -1,885 +1,7 @@
 // The config, in the two shapes the loaders offer.
-// NeoForge generates the file from a ModConfigSpec, with a screen built from it.
+// NeoForge generates the file from a ForgeConfigSpec, with a screen built from it.
 // Fabric has no config service, so the same keys are parsed from a TOML file.
 // The accessor surface is identical; only storage, loading and defaults differ.
-//? if fabric {
-/*
-package bili.dongsz.howtogo;
-
-import bili.dongsz.howtogo.client.HudAnchor;
-import bili.dongsz.howtogo.client.MapDisplayMode;
-import bili.dongsz.howtogo.client.RoadLabelStyle;
-import bili.dongsz.howtogo.client.UiTheme;
-import bili.dongsz.howtogo.road.ColorHex;
-import bili.dongsz.howtogo.road.RoadClass;
-import bili.dongsz.howtogo.route.RoutePreference;
-import bili.dongsz.howtogo.route.RoutePreferences;
-import bili.dongsz.howtogo.route.TravelMode;
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
-import com.google.gson.annotations.SerializedName;
-import bili.dongsz.howtogo.client.Navigation;
-import net.fabricmc.loader.api.FabricLoader;
-
-import java.io.IOException;
-import java.io.Reader;
-import java.io.Writer;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.EnumSet;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
-
-// 
-// * Client configuration.
-// *
-// * Written to config/howtogo-client.json and read by load().
-// *
-// * What the Fabric port had to change
-// * The NeoForge build declared these values through ModConfigSpec and let the loader own the
-// * file, the reload and the config screen. Fabric has no equivalent service -- there is no
-// * ModConfigSpec in the API and no built-in config UI -- so the values are declared here as a
-// * plain Values object, serialised as JSON by Gson, and read and written by this class. A
-// * config screen is not part of this port yet; editing the file and restarting is the whole story.
-// *
-// * The public surface is deliberately unchanged: every getter below keeps the name, the return
-// * type and the declared default it had on NeoForge, because 58 call sites across the mod read these
-// * values. What mattered most to preserve is the "not loaded yet" behaviour -- on NeoForge a
-// * read before the file had been parsed threw IllegalStateException and each getter turned
-// * that into its declared default, while defaultTravelMode() returned null rather
-// * than a value so a caller could tell "the file has not been read" apart from "the file says walk".
-// * loaded reproduces both halves of that.
-// *
-// * Keys keep their original snake_case spellings, so an existing howtogo-client.toml can
-// * be transcribed into the JSON file without translating anything.
-// 
-public final class RoadConfig {
-
-    private static final String FILE_NAME = "howtogo-client.json";
-    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
-
-// The values in force. Never null; the declared defaults until load() replaces them.
-    private static volatile Values values = new Values();
-
-// Whether a config file has actually been read. Gates the null-returning getters, see above.
-    private static volatile boolean loaded;
-
-    // ---------------------------------------------------------------- the file
-
-// The configuration as it is written to disk. Field names are the on-disk keys.
-    public static final class Values {
-
-        @SerializedName("on_road_tolerance_blocks")
-        public Map<String, Double> onRoadToleranceBlocks = defaultTolerances();
-
-        @SerializedName("station_snap_blocks")
-        public double stationSnapBlocks = 32.0;
-
-        @SerializedName("default_travel_mode")
-        public String defaultTravelMode = TravelMode.WALK.id();
-
-        // Which style this mod's interfaces are drawn in. Fourth in the file on purpose, mirroring
-        // the row it takes on the NeoForge config screen: near the top, past the tuning values and
-        // before the routing switches, rather than buried at the end. The spelling is the id rather
-        // than the enum name because this arm is hand-edited JSON; see UiTheme.Mode.
-        @SerializedName("ui_theme")
-        public String uiTheme = UiTheme.Mode.AUTO.id();
-
-        // Whether this mod's interfaces animate. On by default: every screen, button, row and panel
-        // in the mod was designed around the motion, and the timings are short enough that a player
-        // never waits for one. Off is for a machine where every frame counts, or for a player who
-        // simply does not want it -- and it is read on every animation rather than latched, so the
-        // switch takes effect on the next frame with no restart and no listener.
-        @SerializedName("ui_animations")
-        public boolean uiAnimations = true;
-
-        // Where the map half of navigation is drawn: the navigation panel's own mini-map, or Xaero's
-        // Minimap with only the readout left in this mod's HUD. An id rather than the enum name, for
-        // the same reason as ui_theme above: this arm is a hand-edited JSON file. See MapDisplayMode.
-        @SerializedName("map_display_mode")
-        public String mapDisplayMode = MapDisplayMode.defaultMode().id();
-
-        // How a road's own label is drawn: its name, its sign, or both. An id rather than the enum
-        // name, for the same reason as ui_theme and map_display_mode above. See RoadLabelStyle.
-        @SerializedName("road_label_style")
-        public String roadLabelStyle = RoadLabelStyle.defaultStyle().id();
-
-        // The corner the small readout-only card hangs from, and how far inside it to sit. Only the
-        // compact card has a corner to choose: the full panel is a fixed top-right card, while the
-        // compact one shares the screen with Xaero's Minimap, whose own default is the top-left.
-        @SerializedName("compact_hud_anchor")
-        public String compactHudAnchor = HudAnchor.defaultAnchor().id();
-
-        @SerializedName("compact_hud_offset_x")
-        public int compactHudOffsetX;
-
-        @SerializedName("compact_hud_offset_y")
-        public int compactHudOffsetY;
-
-        @SerializedName("route_preference")
-        public String routePreference = RoutePreference.FASTEST_TIME.id();
-
-        @SerializedName("avoid_road_classes")
-        public List<String> avoidRoadClasses = new ArrayList<>();
-
-        @SerializedName("prefer_major_roads")
-        public boolean preferMajorRoads = false;
-
-        @SerializedName("fall_back_to_walking_when_slower")
-        public boolean fallBackToWalkingWhenSlower = true;
-
-        @SerializedName("transit_mixed")
-        public boolean transitMixed = true;
-
-        @SerializedName("transit_wait_seconds")
-        public double transitWaitSeconds = 60.0;
-
-        @SerializedName("transit_board_only")
-        public boolean transitBoardOnly = true;
-
-        @SerializedName("voice_announcements")
-        public boolean voiceAnnouncements = false;
-
-        // Whether a real junction the route carries straight through is called out as "go straight".
-        // On by default: a crossing road is a decision to get wrong, and the readout's "continue
-        // straight" says nothing about where that decision is. Only the declared default, like the
-        // voice switch above -- the settings screen's toggle writes the choice to the preference
-        // store, which re-seeds from here whenever there is no saved choice to read.
-        @SerializedName("straight_announcements")
-        public boolean straightAnnouncements = true;
-
-        @SerializedName("create_train_tracks")
-        public boolean createTrainTracks = true;
-
-        @SerializedName("create_track_block_ids")
-        public List<String> createTrackBlockIds = new ArrayList<>(List.of("create:track"));
-
-        @SerializedName("create_station_block_ids")
-        public List<String> createStationBlockIds = new ArrayList<>(List.of("create:track_station"));
-
-        @SerializedName("create_track_scan_radius")
-        public int createTrackScanRadius = 192;
-
-        @SerializedName("create_track_chunks_per_second")
-        public int createTrackChunksPerSecond = 20;
-
-        @SerializedName("mtr_transit")
-        public boolean mtrTransit = true;
-
-        @SerializedName("mtr_full_map")
-        public boolean mtrFullMap = true;
-
-        @SerializedName("mtr_map_overlay")
-        public boolean mtrMapOverlay = true;
-
-        @SerializedName("mtr_server_sync")
-        public boolean mtrServerSync = true;
-
-        @SerializedName("mtr_station_merge_blocks")
-        public int mtrStationMergeBlocks = 256;
-
-        @SerializedName("mtr_auto_route_marks")
-        public boolean mtrAutoRouteMarks = true;
-
-        @SerializedName("debug_log")
-        public boolean debugLog = false;
-
-        @SerializedName("log_info")
-        public boolean logInfo = true;
-
-        @SerializedName("webmap_auto_start")
-        public boolean webmapAutoStart = false;
-
-        @SerializedName("webmap_port")
-        public int webmapPort = 7573;
-
-        // The two colour sections: one hex string per class, same format the NeoForge arm documents
-        // in ColorHex -- "#RRGGBB" or "#AARRGGBB", anything else ignored with the class default kept.
-        @SerializedName("road_colors")
-        public Map<String, String> roadColors = defaultRoadColors();
-
-        @SerializedName("transit_line_colors")
-        public Map<String, String> transitLineColors = defaultTransitLineColors();
-
-        @SerializedName("walk_offroad_blocks")
-        public double walkOffroadBlocks = 32.0;
-
-        @SerializedName("roadweaver_roads")
-        public boolean roadWeaverRoads = true;
-
-        @SerializedName("roadweaver_road_class")
-        public String roadWeaverRoadClass = "auto";
-
-        @SerializedName("roadweaver_full_map")
-        public boolean roadWeaverFullMap = true;
-
-        @SerializedName("roadweaver_structures")
-        public boolean roadWeaverStructures = true;
-
-        @SerializedName("roadweaver_routing")
-        public boolean roadWeaverRouting = true;
-
-// 
-// * These values with any field a hand-edited file left null replaced by its declared default.
-// *
-// * Gson leaves a field alone when its key is absent, so the initialisers above survive a
-// * partial file; but an explicit null in the JSON does reach the field, and a null
-// * tolerance map or block-id list is a crash rather than a fallback. This is the one place that
-// * is repaired, and it is why load() does not assign the parsed object directly.
-// 
-        Values filledIn() {
-            if (onRoadToleranceBlocks == null) {
-                onRoadToleranceBlocks = defaultTolerances();
-            }
-            if (defaultTravelMode == null) {
-                defaultTravelMode = TravelMode.WALK.id();
-            }
-            if (uiTheme == null) {
-                uiTheme = UiTheme.Mode.AUTO.id();
-            }
-            if (mapDisplayMode == null) {
-                mapDisplayMode = MapDisplayMode.defaultMode().id();
-            }
-            if (roadLabelStyle == null) {
-                roadLabelStyle = RoadLabelStyle.defaultStyle().id();
-            }
-            if (compactHudAnchor == null) {
-                compactHudAnchor = HudAnchor.defaultAnchor().id();
-            }
-            if (routePreference == null) {
-                routePreference = RoutePreference.FASTEST_TIME.id();
-            }
-            if (avoidRoadClasses == null) {
-                avoidRoadClasses = new ArrayList<>();
-            }
-            if (createTrackBlockIds == null) {
-                createTrackBlockIds = new ArrayList<>(List.of("create:track"));
-            }
-            if (createStationBlockIds == null) {
-                createStationBlockIds = new ArrayList<>(List.of("create:track_station"));
-            }
-            if (roadColors == null) {
-                roadColors = defaultRoadColors();
-            }
-            if (transitLineColors == null) {
-                transitLineColors = defaultTransitLineColors();
-            }
-            if (roadWeaverRoadClass == null) {
-                roadWeaverRoadClass = "auto";
-            }
-            return this;
-        }
-    }
-
-    private static Map<String, Double> defaultTolerances() {
-        Map<String, Double> tolerances = new LinkedHashMap<>();
-        for (RoadClass roadClass : RoadClass.values()) {
-            tolerances.put(roadClass.name().toLowerCase(Locale.ROOT), defaultTolerance(roadClass));
-        }
-        return tolerances;
-    }
-
-// Where the file lives: config/howtogo-client.json.
-    public static Path file() {
-        return FabricLoader.getInstance().getConfigDir().resolve(FILE_NAME);
-    }
-
-// 
-// * Reads the configuration, writing the declared defaults out first if there is no file yet.
-// *
-// * Called from the client entry point. A malformed file is reported and the declared defaults
-// * stay in force rather than the game failing to start: a typo in a tuning value is not a reason
-// * to refuse to run.
-// 
-    public static void load() {
-        Path path = file();
-        if (!Files.exists(path)) {
-            save();
-        }
-        try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
-            Values read = GSON.fromJson(reader, Values.class);
-            if (read != null) {
-                values = read.filledIn();
-            }
-            loaded = true;
-        } catch (IOException | RuntimeException failed) {
-            HowToGo.LOGGER.error("[HowToGo] could not read {}; the declared defaults stay in force",
-                    path, failed);
-            loaded = true;
-        }
-    }
-
-// Writes the values in force back to disk.
-    public static void save() {
-        Path path = file();
-        try {
-            Files.createDirectories(path.getParent());
-            try (Writer writer = Files.newBufferedWriter(path, StandardCharsets.UTF_8)) {
-                GSON.toJson(values, writer);
-            }
-        } catch (IOException failed) {
-            HowToGo.LOGGER.error("[HowToGo] could not write {}", path, failed);
-        }
-    }
-
-    // --------------------------------------------------- writing (in-game settings)
-    //
-    // The settings screen writes through these instead of through Values: one named method
-    // per key is the same surface the NeoForge arm offers, so the screen is written once and knows
-    // nothing about the two storage shapes. A setter only writes the value in memory. The screen
-    // calls save() after it, which persists it, and applyRuntimeChanges(), which
-    // re-reads the few keys the mod latches rather than reads where it uses them.
-    //
-    // Range checks live here rather than in the screen because the JSON arm has no validator of its
-    // own: an out-of-range number in the file is accepted and only the NeoForge arm's spec would
-    // correct it on the next load, so both arms clamp at the one door a value is written through.
-
-// The interface theme; the two loader arms store the id and the constant respectively.
-    public static void setUiTheme(UiTheme.Mode mode) {
-        values.uiTheme = (mode == null ? UiTheme.Mode.AUTO : mode).id();
-    }
-
-// Whether the interface animates; see uiAnimations() and UiMotion.
-    public static void setUiAnimations(boolean on) {
-        values.uiAnimations = on;
-    }
-
-// Where the map half of navigation is drawn.
-    public static void setMapDisplayMode(MapDisplayMode mode) {
-        values.mapDisplayMode = (mode == null ? MapDisplayMode.defaultMode() : mode).id();
-    }
-
-// How a road's own label is drawn: its name, its sign, or both.
-    public static void setRoadLabelStyle(RoadLabelStyle style) {
-        values.roadLabelStyle = (style == null ? RoadLabelStyle.defaultStyle() : style).id();
-    }
-
-// The compact HUD card's corner, and how far inside that corner it sits.
-    public static void setCompactHudAnchor(HudAnchor anchor) {
-        values.compactHudAnchor = (anchor == null ? HudAnchor.defaultAnchor() : anchor).id();
-    }
-
-    public static void setCompactHudOffsetX(int pixels) {
-        values.compactHudOffsetX = clamp(pixels, -200, 200);
-    }
-
-    public static void setCompactHudOffsetY(int pixels) {
-        values.compactHudOffsetY = clamp(pixels, -200, 200);
-    }
-
-// The travel mode navigation starts in.
-    public static void setDefaultTravelMode(TravelMode mode) {
-        values.defaultTravelMode = (mode == null ? TravelMode.WALK : mode).id();
-    }
-
-// Whether a slower-than-walking trip is replanned on foot.
-    public static void setFallBackToWalkingWhenSlower(boolean on) {
-        values.fallBackToWalkingWhenSlower = on;
-    }
-
-// Whether public transport mixes walking and lines rather than keeping the two apart.
-    public static void setTransitMixed(boolean on) {
-        values.transitMixed = on;
-    }
-
-// How far a walker may cross open country between two road ends, in blocks; the first and last hop of a walking trip is always walked.
-    public static void setWalkOffroadBlocks(double blocks) {
-        values.walkOffroadBlocks = clamp(blocks, 0.0, 256.0);
-    }
-
-// How close to a stop of the journey counts as being at that stop, in blocks.
-    public static void setStationSnapBlocks(double blocks) {
-        values.stationSnapBlocks = clamp(blocks, 1.0, 256.0);
-    }
-
-// Seconds of waiting one boarding of a service costs.
-    public static void setTransitWaitSeconds(double seconds) {
-        values.transitWaitSeconds = clamp(seconds, 0.0, 3600.0);
-    }
-
-// The read-only map layers and where the browser map's server starts.
-    public static void setCreateTrainTracks(boolean on) {
-        values.createTrainTracks = on;
-    }
-
-    public static void setMtrTransit(boolean on) {
-        values.mtrTransit = on;
-    }
-
-    public static void setMtrFullMap(boolean on) {
-        values.mtrFullMap = on;
-    }
-
-    public static void setRoadWeaverRoads(boolean on) {
-        values.roadWeaverRoads = on;
-    }
-
-    public static void setWebMapAutoStart(boolean on) {
-        values.webmapAutoStart = on;
-    }
-
-    public static void setLogInfo(boolean on) {
-        values.logInfo = on;
-    }
-
-//
-// * Applies the keys the mod holds rather than reads where it uses them.
-// *
-// * This arm has no loader config service and so no reload event: the default travel mode is
-// * latched in Navigation, so a saved change to it would otherwise wait for the next game
-// * launch. NeoForge's arm has the same method, but there save() fires
-// * ModConfigEvent.Reloading itself and the listener in HowToGo already does this
-// * work.
-// *
-// * The other key the NeoForge listener invalidates -- RoadWeaver's road class -- is not one of
-// * the keys this screen exposes, and the Fabric arm does not tick that layer at all yet, so there is
-// * nothing here to invalidate.
-//
-    public static void applyRuntimeChanges() {
-        Navigation.reloadConfiguredMode();
-    }
-
-    private static int clamp(int value, int min, int max) {
-        return Math.max(min, Math.min(max, value));
-    }
-
-    private static double clamp(double value, double min, double max) {
-        return Math.max(min, Math.min(max, value));
-    }
-
-    private RoadConfig() {
-    }
-
-// 
-// * Default tolerance before any configuration, per class.
-// *
-// * Why these are bigger than a road is wide
-// * A tolerance is not the width of the road, it is how far off the drawn line still counts as being
-// * on it -- and the drawn line is one polyline through the middle of a road the player built, not the
-// * road itself. Getting this too tight is the expensive mistake: a driver on the far carriageway of a
-// * divided highway, a walker on the pavement beside the street, a boat that has drifted off the
-// * centreline of a canal are all still travelling the road they were sent along, and being told they
-// * have left the route every few hundred blocks is a navigation that fights the player. Too wide is
-// * the cheaper mistake: the reading is a little vague about which road is underfoot, and the next
-// * re-plan sorts it out.
-// *
-// * Water is the widest of all, deliberately: a boat is not tied to a line at all, and a canal is
-// * wider than any street. Footpaths stay the tightest because a footpath is narrow, and a
-// * walker who is eight blocks off it has genuinely left it.
-// 
-    private static double defaultTolerance(RoadClass roadClass) {
-        return switch (roadClass) {
-            case HIGHWAY -> 24.0;
-            case ROAD -> 16.0;
-            case PATH -> 8.0;
-            case RAIL -> 16.0;
-            case WATER -> 32.0;
-            case ICE -> 12.0;
-        };
-    }
-
-// Tolerance for the given class, falling back to a sane value before configs have loaded.
-    public static double onRoadTolerance(RoadClass roadClass) {
-        Double value = values.onRoadToleranceBlocks.get(roadClass.name().toLowerCase(Locale.ROOT));
-        return value == null ? defaultTolerance(roadClass) : value;
-    }
-
-// 
-// * Configured starting travel mode, or null while the config has not been read yet.
-// *
-// * Null rather than the default so the caller can tell "the file has not been read" apart
-// * from "the file says walk", and read it once the value genuinely exists instead of pinning
-// * the default for the rest of the session.
-// 
-    public static TravelMode defaultTravelMode() {
-        if (!loaded) {
-            return null;
-        }
-        return TravelMode.byId(values.defaultTravelMode);
-    }
-
-// Configured metric, falling back to the default before the config has been read.
-    public static RoutePreference routePreference() {
-        RoutePreference preference = RoutePreference.byId(values.routePreference);
-        return preference == null ? RoutePreference.FASTEST_TIME : preference;
-    }
-
-// 
-// * Classes the player has asked to avoid, as an empty set before the config has been read.
-// *
-// * Ids that name no class are dropped here rather than rejected by the config validator, so
-// * an out-of-date or misspelled entry costs the player that one entry and nothing else.
-// 
-    public static Set<RoadClass> avoidedRoadClasses() {
-        List<String> ids = values.avoidRoadClasses;
-        if (ids == null || ids.isEmpty()) {
-            return Set.of();
-        }
-        EnumSet<RoadClass> avoided = EnumSet.noneOf(RoadClass.class);
-        for (String id : ids) {
-            RoadClass roadClass = RoadClass.byId(id);
-            if (roadClass != null) {
-                avoided.add(roadClass);
-            }
-        }
-        return avoided;
-    }
-
-// Whether minor roads are penalised rather than left unmentioned, off before the config loads.
-    public static boolean preferMajorRoads() {
-        return values.preferMajorRoads;
-    }
-
-// Whether a slower-than-walking trip is replanned on foot, on before the config loads.
-    public static boolean fallBackToWalkingWhenSlower() {
-        return values.fallBackToWalkingWhenSlower;
-    }
-
-// Whether public transport may mix walking and lines, on before the config loads.
-    public static boolean transitMixed() {
-        return values.transitMixed;
-    }
-
-// 
-// * Seconds of waiting one boarding of a service costs, or the declared default before the config
-// * has been read.
-// 
-    public static double transitWaitSeconds() {
-        return values.transitWaitSeconds;
-    }
-
-// 
-// * Whether navigation events are spoken aloud, off before the config loads.
-// *
-// * Only the declared default: the picker's switch writes its choice to the preference store,
-// * which re-seeds from here whenever there is no saved choice to read.
-// 
-    public static boolean voiceAnnouncements() {
-        return values.voiceAnnouncements;
-    }
-
-// 
-// * Whether a junction the route carries straight through is called out, on before the config
-// * loads.
-// *
-// * Only the declared default, like the voice switch above: the settings screen's toggle writes
-// * the player's answer to the preference store, which falls back to this whenever there is none.
-// * Read by the planner's own manoeuvre list, which is why the value has to reach it through the
-// * store rather than the other way round -- see
-// * bili.dongsz.howtogo.route.Route#maneuvers.
-// 
-    public static boolean straightAnnouncements() {
-        return values.straightAnnouncements;
-    }
-
-// 
-// * Whether a transit journey is guided by boarding and alighting only, on before the config loads.
-// *
-// * Only the declared default, like the voice switch beside it: the picker's own switch keeps the
-// * player's answer in the preference store, which falls back to this whenever there is none. The
-// * value answered before the config has been read is the declared one, so nothing can act on the
-// * opposite of what the file says in the window before it is loaded.
-// 
-    public static boolean transitBoardOnly() {
-        return values.transitBoardOnly;
-    }
-
-// 
-// * Whether this mod's own diagnostics are written to the log, off before the config loads.
-// *
-// * Read by HowToGo.diagnostic, which is the one gate every diagnostic line goes through,
-// * so there is exactly one answer to "was that line meant to be printed" and it is this one.
-// 
-    public static boolean debugLog() {
-        return values.debugLog;
-    }
-
-    // Whether the mod's ordinary progress lines are written to the log, on before the config loads.
-    // Read by HowToGo.logInfo, the one gate every ordinary line goes through, so the settings
-    // screen's log switch quiets the whole mod with one answer while warnings and errors stay
-    // on the logger directly.
-    // Block comments and comment closer sequences stay out of this arm on purpose: the whole
-    // arm lives inside the loader-switch comment pair, and a stray closer here would end it
-    // early and leave half the arm uncommented in the generated file.
-    public static boolean logInfo() {
-        return values.logInfo;
-    }
-
-// 
-// * How close to a stop of the journey counts as being at that stop, in blocks.
-// *
-// * Read by the navigation when it decides whether the player has left the route: inside this
-// * radius of any stop the journey calls at -- a platform, a second platform at the same interchange,
-// * the forecourt -- the player is at the station and not off the route. See the class's own note on
-// * why a station is a place rather than a point.
-// 
-    public static double stationSnapBlocks() {
-        return values.stationSnapBlocks;
-    }
-
-// 
-// * The interface theme in force, or the declared default before the config has been read.
-// *
-// * The file holds the id ("auto", "light", "dark"), so an id that names no mode -- a typo, or
-// * a value written by a newer version -- costs the player the default rather than the whole file.
-// * The default is auto: the white style in daylight and the black one at night, which is the
-// * answer that needs no configuration to make sense.
-// 
-    public static UiTheme.Mode uiTheme() {
-        UiTheme.Mode mode = UiTheme.Mode.byId(values.uiTheme);
-        return mode == null ? UiTheme.Mode.AUTO : mode;
-    }
-
-// 
-// * Whether this mod's interfaces animate, on before the config has been read.
-// *
-// * Read by bili.dongsz.howtogo.client.UiMotion#on() on every animation, once per frame
-// * per animated thing, so it has to stay a field read. The default is on and the same on both
-// * arms: an interface that animates has to be the one a player who has never opened the file gets,
-// * or the motion is a setting only its author ever sees.
-// 
-    public static boolean uiAnimations() {
-        return values.uiAnimations;
-    }
-
-// 
-// * Where the map half of navigation is drawn, or the declared default before the file has been read.
-// *
-// * An id read through MapDisplayMode#byId, so an entry that names no mode -- a typo, or a
-// * value a newer version wrote -- costs the player the default rather than the whole file. The
-// * declared default is the mod's own panel, which is the behaviour every existing player has.
-// 
-    public static MapDisplayMode mapDisplayMode() {
-        MapDisplayMode mode = MapDisplayMode.byId(values.mapDisplayMode);
-        return mode == null ? MapDisplayMode.defaultMode() : mode;
-    }
-
-// 
-// * How a road's own label is drawn: its name, its sign, or both.
-// *
-// * An id read through RoadLabelStyle#byId, so an entry that names no style costs the
-// * player the default rather than the whole file. The declared default is the name-only map, which
-// * is the behaviour every existing player has; a road with no number looks the same either way.
-// 
-    public static RoadLabelStyle roadLabelStyle() {
-        RoadLabelStyle style = RoadLabelStyle.byId(values.roadLabelStyle);
-        return style == null ? RoadLabelStyle.defaultStyle() : style;
-    }
-
-// The corner the readout-only card hangs from, defaulting to the bottom-left before the file loads.
-    public static HudAnchor compactHudAnchor() {
-        HudAnchor anchor = HudAnchor.byId(values.compactHudAnchor);
-        return anchor == null ? HudAnchor.defaultAnchor() : anchor;
-    }
-
-// The horizontal offset inside that corner, in pixels; see compactHudAnchor().
-    public static int compactHudOffsetX() {
-        return values.compactHudOffsetX;
-    }
-
-// The vertical offset inside that corner, in pixels; see compactHudAnchor().
-    public static int compactHudOffsetY() {
-        return values.compactHudOffsetY;
-    }
-
-// 
-// * The routing policy in force, read in one go.
-// *
-// * One read rather than three at each use, so a single plan cannot be costed half by the old
-// * policy and half by the new one after the config has been reloaded mid-session.
-// 
-    public static RoutePreferences routePreferences() {
-        return new RoutePreferences(routePreference(), avoidedRoadClasses(), preferMajorRoads());
-    }
-
-    // ------------------------------------------------- Create's train tracks
-
-// Whether the track layer is on, on before the config loads since that is the declared default.
-    public static boolean createTrainTracks() {
-        return values.createTrainTracks;
-    }
-
-// Block ids to read as track, empty only when the config says so.
-    public static List<? extends String> createTrackBlockIds() {
-        return configuredList(values.createTrackBlockIds, "create:track");
-    }
-
-// Block ids whose positions become destinations.
-    public static List<? extends String> createStationBlockIds() {
-        return configuredList(values.createStationBlockIds, "create:track_station");
-    }
-
-// Scan radius around the player in blocks, or the declared default before the config loads.
-    public static int createTrackScanRadius() {
-        return values.createTrackScanRadius;
-    }
-
-// Chunks one second of the scan may read, or the declared default before the config loads.
-    public static int createTrackChunksPerSecond() {
-        return values.createTrackChunksPerSecond;
-    }
-
-    private static List<? extends String> configuredList(List<String> list, String fallback) {
-        return list == null || list.isEmpty() ? List.of(fallback) : list;
-    }
-
-    // ------------------------------------------------------------------- MTR
-
-// Whether MTR's stations and lines are read out, on before the config loads.
-    public static boolean mtrTransit() {
-        return values.mtrTransit;
-    }
-
-// Whether MTR's whole railway is read rather than only the window around the player.
-    public static boolean mtrFullMap() {
-        return values.mtrFullMap;
-    }
-
-// Whether the whole railway MTR Map Overlay fetched is read, on before the config loads.
-    public static boolean mtrMapOverlay() {
-        return values.mtrMapOverlay;
-    }
-
-// Whether the server's own reading of MTR is asked for and used, on before the config loads.
-    public static boolean mtrServerSync() {
-        return values.mtrServerSync;
-    }
-
-// 
-// * How far apart two of MTR's stations may be and still be one place here, in blocks.
-// *
-// * The declared default stands in wherever the config has not been read, including in the
-// * regression harness, which has no config file at all -- so a reading of MTR's own shapes is
-// * converted the same way there as it is in a running game.
-// 
-    public static int mtrStationMergeBlocks() {
-        return values.mtrStationMergeBlocks;
-    }
-
-// Whether a line read out of MTR brings its own rails with it, on before the config loads.
-    public static boolean mtrAutoRouteMarks() {
-        return values.mtrAutoRouteMarks;
-    }
-
-    // ------------------------------------------------------------ browser map
-
-// 
-// * The port the browser map asks for, or the declared default before the config has been read.
-// *
-// * A default rather than a null: unlike the travel mode there is no answer that is wrong here,
-// * and the port is needed the instant a player types the command, which can be before the config
-// * file has ever been read.
-// 
-    public static int webMapPort() {
-        return values.webmapPort;
-    }
-
-// Whether the browser map's server starts with the first world loaded, off before the config loads.
-    public static boolean webMapAutoStart() {
-        return values.webmapAutoStart;
-    }
-
-    // The colour a class of road is drawn in.
-    //
-    // The NeoForge arm defines these through the config spec and caches the parse; here the section
-    // is a plain map of hex strings, so the parse happens per call. That is a string parse and a
-    // switch per segment per frame, which is why roadColors() exists: a whole frame asks once and
-    // indexes, rather than asking per segment.
-    public static int roadColor(RoadClass roadClass) {
-        String text = values.roadColors.get(keyOf(roadClass));
-        return ColorHex.parse(text, roadClass.color());
-    }
-
-    // Every class's drawn colour, parsed once, for a caller about to draw a whole map.
-    public static java.util.Map<RoadClass, Integer> roadColors() {
-        java.util.Map<RoadClass, Integer> colours = new java.util.EnumMap<>(RoadClass.class);
-        for (RoadClass roadClass : RoadClass.values()) {
-            colours.put(roadClass, roadColor(roadClass));
-        }
-        return java.util.Map.copyOf(colours);
-    }
-
-    // The colour a kind of transit line is drawn in. See the NeoForge arm for why by kind.
-    public static int transitLineColor(RoadClass kind) {
-        String text = values.transitLineColors.get(keyOf(kind));
-        return ColorHex.parse(text, defaultTransitLineColor(kind));
-    }
-
-    // How far a walker may cross open country between two road ends, in blocks. Not the reach of
-    // the first and last hop: those are always walked, see TravelMode.
-    public static double walkOffroadBlocks() {
-        return values.walkOffroadBlocks;
-    }
-
-    // Whether RoadWeaver's roads are read.
-    public static boolean roadWeaverRoads() {
-        return values.roadWeaverRoads;
-    }
-
-    // The class configured for RoadWeaver's roads, or "auto".
-    public static String roadWeaverRoadClass() {
-        return values.roadWeaverRoadClass == null ? "auto" : values.roadWeaverRoadClass;
-    }
-
-    // Whether RoadWeaver's whole road store is read while the player hosts the world.
-    public static boolean roadWeaverFullMap() {
-        return values.roadWeaverFullMap;
-    }
-
-    // Whether RoadWeaver's structures are offered as destinations.
-    public static boolean roadWeaverStructures() {
-        return values.roadWeaverStructures;
-    }
-
-    // Whether trips may be planned over RoadWeaver's roads.
-    public static boolean roadWeaverRouting() {
-        return values.roadWeaverRouting;
-    }
-
-    // The section key for a class: the enum name, lower case, as the NeoForge arm writes it.
-    private static String keyOf(RoadClass roadClass) {
-        return roadClass == null ? "unknown" : roadClass.name().toLowerCase(Locale.ROOT);
-    }
-
-    private static java.util.Map<String, String> defaultRoadColors() {
-        java.util.Map<String, String> colours = new java.util.LinkedHashMap<>();
-        for (RoadClass roadClass : RoadClass.values()) {
-            colours.put(keyOf(roadClass), ColorHex.formatRgb(roadClass.color()));
-        }
-        return colours;
-    }
-
-    private static java.util.Map<String, String> defaultTransitLineColors() {
-        java.util.Map<String, String> colours = new java.util.LinkedHashMap<>();
-        colours.put("rail", ColorHex.formatRgb(0xFF8AB4FF));
-        colours.put("water", ColorHex.formatRgb(0xFF3FA9F5));
-        colours.put("ice", ColorHex.formatRgb(0xFF9FE8FF));
-        colours.put("road", ColorHex.formatRgb(0xFFB8E986));
-        colours.put("highway", ColorHex.formatRgb(0xFFB8E986));
-        colours.put("path", ColorHex.formatRgb(0xFFB8E986));
-        return colours;
-    }
-
-    private static int defaultTransitLineColor(RoadClass kind) {
-        if (kind == null) {
-            return 0xFFB8E986;
-        }
-        return switch (kind) {
-            case RAIL -> 0xFF8AB4FF;
-            case WATER -> 0xFF3FA9F5;
-            case ICE -> 0xFF9FE8FF;
-            default -> 0xFFB8E986;
-        };
-    }
-}
-
-*///?}
-//? if neoforge {
 package bili.dongsz.howtogo;
 
 import bili.dongsz.howtogo.client.HudAnchor;
@@ -892,7 +14,7 @@ import bili.dongsz.howtogo.route.RoutePreference;
 import bili.dongsz.howtogo.route.RoutePreferences;
 import bili.dongsz.howtogo.route.TravelMode;
 import bili.dongsz.howtogo.transit.TransitLine;
-import net.neoforged.neoforge.common.ModConfigSpec;
+import net.minecraftforge.common.ForgeConfigSpec;
 
 import java.util.EnumMap;
 import java.util.EnumSet;
@@ -909,9 +31,9 @@ import java.util.function.ToIntFunction;
  */
 public final class RoadConfig {
 
-    public static final ModConfigSpec SPEC;
+    public static final ForgeConfigSpec SPEC;
 
-    private static final Map<RoadClass, ModConfigSpec.DoubleValue> ON_ROAD_TOLERANCE =
+    private static final Map<RoadClass, ForgeConfigSpec.DoubleValue> ON_ROAD_TOLERANCE =
             new EnumMap<>(RoadClass.class);
 
     /**
@@ -932,7 +54,7 @@ public final class RoadConfig {
 
         private final String name;
         private final ToIntFunction<RoadClass> defaults;
-        private final Map<RoadClass, ModConfigSpec.ConfigValue<String>> values =
+        private final Map<RoadClass, ForgeConfigSpec.ConfigValue<String>> values =
                 new EnumMap<>(RoadClass.class);
         private final Map<RoadClass, ParsedColor> parsed = new ConcurrentHashMap<>();
         /**
@@ -945,7 +67,7 @@ public final class RoadConfig {
             this.defaults = defaults;
         }
 
-        void define(ModConfigSpec.Builder builder, Iterable<RoadClass> classes) {
+        void define(ForgeConfigSpec.Builder builder, Iterable<RoadClass> classes) {
             for (RoadClass roadClass : classes) {
                 String key = keyOf(roadClass);
                 values.put(roadClass, builder
@@ -956,7 +78,7 @@ public final class RoadConfig {
 
         /** The configured colour of one class, or its default while there is no usable value. */
         int get(RoadClass roadClass) {
-            ModConfigSpec.ConfigValue<String> value = values.get(roadClass);
+            ForgeConfigSpec.ConfigValue<String> value = values.get(roadClass);
             int fallback = defaults.applyAsInt(roadClass);
             if (value == null) {
                 return fallback;
@@ -1000,60 +122,60 @@ public final class RoadConfig {
     }
 
     /** The interface theme; see uiTheme() and UiTheme. */
-    private static final ModConfigSpec.EnumValue<UiTheme.Mode> UI_THEME;
+    private static final ForgeConfigSpec.EnumValue<UiTheme.Mode> UI_THEME;
     /**
      * Where the map half of navigation is drawn: this mod's own panel, or Xaero's Minimap.
      * See mapDisplayMode() for the fallback rule. An enum so the config screen cycles the two answers rather than accepting a misspelling, and the file holds the constant name.
      */
-    private static final ModConfigSpec.EnumValue<MapDisplayMode> MAP_DISPLAY_MODE;
+    private static final ForgeConfigSpec.EnumValue<MapDisplayMode> MAP_DISPLAY_MODE;
     /**
      * How a road's own label is drawn: its name, its sign, or both.
      * An enum for the same reason as MAP_DISPLAY_MODE: no spelling to get wrong.
      */
-    private static final ModConfigSpec.EnumValue<RoadLabelStyle> ROAD_LABEL_STYLE;
-    private static final ModConfigSpec.BooleanValue UI_ANIMATIONS;
-    private static final ModConfigSpec.EnumValue<HudAnchor> COMPACT_HUD_ANCHOR;
-    private static final ModConfigSpec.IntValue COMPACT_HUD_OFFSET_X;
-    private static final ModConfigSpec.IntValue COMPACT_HUD_OFFSET_Y;
-    private static final ModConfigSpec.ConfigValue<String> DEFAULT_TRAVEL_MODE;
-    private static final ModConfigSpec.ConfigValue<String> ROUTE_PREFERENCE;
-    private static final ModConfigSpec.ConfigValue<List<? extends String>> AVOID_ROAD_CLASSES;
-    private static final ModConfigSpec.BooleanValue PREFER_MAJOR_ROADS;
-    private static final ModConfigSpec.BooleanValue FALL_BACK_TO_WALKING_WHEN_SLOWER;
-    private static final ModConfigSpec.BooleanValue TRANSIT_MIXED;
-    private static final ModConfigSpec.DoubleValue TRANSIT_WAIT_SECONDS;
-    private static final ModConfigSpec.BooleanValue TRANSIT_BOARD_ONLY;
-    private static final ModConfigSpec.BooleanValue VOICE_ANNOUNCEMENTS;
-    private static final ModConfigSpec.BooleanValue STRAIGHT_ANNOUNCEMENTS;
-    private static final ModConfigSpec.BooleanValue CREATE_TRAIN_TRACKS;
-    private static final ModConfigSpec.ConfigValue<List<? extends String>> CREATE_TRACK_BLOCK_IDS;
-    private static final ModConfigSpec.ConfigValue<List<? extends String>> CREATE_STATION_BLOCK_IDS;
-    private static final ModConfigSpec.IntValue CREATE_TRACK_SCAN_RADIUS;
-    private static final ModConfigSpec.DoubleValue STATION_SNAP_BLOCKS;
+    private static final ForgeConfigSpec.EnumValue<RoadLabelStyle> ROAD_LABEL_STYLE;
+    private static final ForgeConfigSpec.BooleanValue UI_ANIMATIONS;
+    private static final ForgeConfigSpec.EnumValue<HudAnchor> COMPACT_HUD_ANCHOR;
+    private static final ForgeConfigSpec.IntValue COMPACT_HUD_OFFSET_X;
+    private static final ForgeConfigSpec.IntValue COMPACT_HUD_OFFSET_Y;
+    private static final ForgeConfigSpec.ConfigValue<String> DEFAULT_TRAVEL_MODE;
+    private static final ForgeConfigSpec.ConfigValue<String> ROUTE_PREFERENCE;
+    private static final ForgeConfigSpec.ConfigValue<List<? extends String>> AVOID_ROAD_CLASSES;
+    private static final ForgeConfigSpec.BooleanValue PREFER_MAJOR_ROADS;
+    private static final ForgeConfigSpec.BooleanValue FALL_BACK_TO_WALKING_WHEN_SLOWER;
+    private static final ForgeConfigSpec.BooleanValue TRANSIT_MIXED;
+    private static final ForgeConfigSpec.DoubleValue TRANSIT_WAIT_SECONDS;
+    private static final ForgeConfigSpec.BooleanValue TRANSIT_BOARD_ONLY;
+    private static final ForgeConfigSpec.BooleanValue VOICE_ANNOUNCEMENTS;
+    private static final ForgeConfigSpec.BooleanValue STRAIGHT_ANNOUNCEMENTS;
+    private static final ForgeConfigSpec.BooleanValue CREATE_TRAIN_TRACKS;
+    private static final ForgeConfigSpec.ConfigValue<List<? extends String>> CREATE_TRACK_BLOCK_IDS;
+    private static final ForgeConfigSpec.ConfigValue<List<? extends String>> CREATE_STATION_BLOCK_IDS;
+    private static final ForgeConfigSpec.IntValue CREATE_TRACK_SCAN_RADIUS;
+    private static final ForgeConfigSpec.DoubleValue STATION_SNAP_BLOCKS;
     /**
      * How far a walker may cross open country that no road covers, in blocks.
      * The first and last hop is always walked -- a player standing in a field is a walk from the road, not a routing failure -- so this bounds the middle of a trip, and only on the surface. Cars and rides have their own rules in TravelMode because their limits come from road width and platform distance, not taste.
      */
-    private static final ModConfigSpec.DoubleValue WALK_OFFROAD_BLOCKS;
-    private static final ModConfigSpec.IntValue CREATE_TRACK_CHUNKS_PER_SECOND;
-    private static final ModConfigSpec.BooleanValue MTR_TRANSIT;
-    private static final ModConfigSpec.BooleanValue MTR_FULL_MAP;
-    private static final ModConfigSpec.BooleanValue MTR_MAP_OVERLAY;
-    private static final ModConfigSpec.BooleanValue MTR_SERVER_SYNC;
-    private static final ModConfigSpec.IntValue MTR_STATION_MERGE_BLOCKS;
-    private static final ModConfigSpec.BooleanValue MTR_AUTO_ROUTE_MARKS;
-    private static final ModConfigSpec.BooleanValue ROADWEAVER_ROADS;
-    private static final ModConfigSpec.ConfigValue<String> ROADWEAVER_ROAD_CLASS;
-    private static final ModConfigSpec.BooleanValue ROADWEAVER_FULL_MAP;
-    private static final ModConfigSpec.BooleanValue ROADWEAVER_STRUCTURES;
-    private static final ModConfigSpec.BooleanValue ROADWEAVER_ROUTING;
-    private static final ModConfigSpec.BooleanValue DEBUG_LOG;
-    private static final ModConfigSpec.BooleanValue LOG_INFO;
-    private static final ModConfigSpec.BooleanValue WEBMAP_AUTO_START;
-    private static final ModConfigSpec.IntValue WEBMAP_PORT;
+    private static final ForgeConfigSpec.DoubleValue WALK_OFFROAD_BLOCKS;
+    private static final ForgeConfigSpec.IntValue CREATE_TRACK_CHUNKS_PER_SECOND;
+    private static final ForgeConfigSpec.BooleanValue MTR_TRANSIT;
+    private static final ForgeConfigSpec.BooleanValue MTR_FULL_MAP;
+    private static final ForgeConfigSpec.BooleanValue MTR_MAP_OVERLAY;
+    private static final ForgeConfigSpec.BooleanValue MTR_SERVER_SYNC;
+    private static final ForgeConfigSpec.IntValue MTR_STATION_MERGE_BLOCKS;
+    private static final ForgeConfigSpec.BooleanValue MTR_AUTO_ROUTE_MARKS;
+    private static final ForgeConfigSpec.BooleanValue ROADWEAVER_ROADS;
+    private static final ForgeConfigSpec.ConfigValue<String> ROADWEAVER_ROAD_CLASS;
+    private static final ForgeConfigSpec.BooleanValue ROADWEAVER_FULL_MAP;
+    private static final ForgeConfigSpec.BooleanValue ROADWEAVER_STRUCTURES;
+    private static final ForgeConfigSpec.BooleanValue ROADWEAVER_ROUTING;
+    private static final ForgeConfigSpec.BooleanValue DEBUG_LOG;
+    private static final ForgeConfigSpec.BooleanValue LOG_INFO;
+    private static final ForgeConfigSpec.BooleanValue WEBMAP_AUTO_START;
+    private static final ForgeConfigSpec.IntValue WEBMAP_PORT;
 
     static {
-        ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
+        ForgeConfigSpec.Builder builder = new ForgeConfigSpec.Builder();
 
         builder.comment(
                         "The colour each class of road is drawn in.",
@@ -1271,7 +393,7 @@ public final class RoadConfig {
                         "unknown entries are ignored. Empty by default.")
                 // Water is what the list exists for, so it is what the config UI offers to add.
                 .translation("howtogo.configuration.avoid_road_classes")
-                .defineListAllowEmpty("avoid_road_classes", java.util.Collections.<String>emptyList(),
+                .defineListAllowEmpty(List.of("avoid_road_classes"), java.util.Collections::emptyList,
                         element -> element instanceof String);
 
         PREFER_MAJOR_ROADS = builder.comment(
@@ -1369,7 +491,7 @@ public final class RoadConfig {
                         "Track Marker for Maps -- is deliberately not included: it is a marker rather",
                         "than a surface and could draw lines where no track runs.")
                 .translation("howtogo.configuration.create_track_block_ids")
-                .defineListAllowEmpty("create_track_block_ids", List.of("create:track"),
+                .defineListAllowEmpty(List.of("create_track_block_ids"), () -> List.of("create:track"),
                         element -> element instanceof String);
 
         CREATE_STATION_BLOCK_IDS = builder.comment(
@@ -1379,7 +501,7 @@ public final class RoadConfig {
                         "server-side railway data, and the block entity that reaches the client carries",
                         "no name, so there is nothing here to read it from.")
                 .translation("howtogo.configuration.create_station_block_ids")
-                .defineListAllowEmpty("create_station_block_ids", List.of("create:track_station"),
+                .defineListAllowEmpty(List.of("create_station_block_ids"), () -> List.of("create:track_station"),
                         element -> element instanceof String);
 
         CREATE_TRACK_SCAN_RADIUS = builder.comment(
@@ -1647,7 +769,7 @@ public final class RoadConfig {
 
     /** Tolerance for the given class, falling back to a sane value before configs have loaded. */
     public static double onRoadTolerance(RoadClass roadClass) {
-        ModConfigSpec.DoubleValue value = ON_ROAD_TOLERANCE.get(roadClass);
+        ForgeConfigSpec.DoubleValue value = ON_ROAD_TOLERANCE.get(roadClass);
         if (value == null) {
             return defaultTolerance(roadClass);
         }
@@ -1980,7 +1102,7 @@ public final class RoadConfig {
     }
 
     private static List<? extends String> configuredList(
-            ModConfigSpec.ConfigValue<List<? extends String>> value, String fallback) {
+            ForgeConfigSpec.ConfigValue<List<? extends String>> value, String fallback) {
         try {
             List<? extends String> loaded = value.get();
             return loaded == null ? List.of() : loaded;
@@ -2204,7 +1326,7 @@ public final class RoadConfig {
      * Writes one value, and does nothing before the file has been read.
      * ConfigValue#set assumes a loaded config and throws otherwise, so the guard lives here rather than in fifteen setters.
      */
-    private static <T> void write(ModConfigSpec.ConfigValue<T> entry, T value) {
+    private static <T> void write(ForgeConfigSpec.ConfigValue<T> entry, T value) {
         if (SPEC.isLoaded()) {
             entry.set(value);
         }
@@ -2232,4 +1354,3 @@ public final class RoadConfig {
         return Math.max(min, Math.min(max, value));
     }
 }
-//?}

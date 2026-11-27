@@ -3,11 +3,7 @@ package bili.dongsz.howtogo.api;
 import bili.dongsz.howtogo.HowToGo;
 import bili.dongsz.howtogo.client.WorldFiles;
 import bili.dongsz.howtogo.route.DestinationSource;
-//? if fabric {
-/*import net.fabricmc.loader.api.FabricLoader;
-*///?} else {
-import net.neoforged.fml.ModList;
-//?}
+import net.minecraftforge.fml.ModList;
 
 import java.nio.file.Path;
 import java.util.Objects;
@@ -46,15 +42,9 @@ public final class HowToGoApi {
      */
     public static String version() {
         try {
-            //? if fabric {
-            /*return FabricLoader.getInstance().getModContainer(HowToGo.MODID)
-                    .map(container -> container.getMetadata().getVersion().getFriendlyString())
-                    .orElse("");
-            *///?} else {
             return ModList.get().getModContainerById(HowToGo.MODID)
                     .map(container -> container.getModInfo().getVersion().toString())
                     .orElse("");
-            //?}
         } catch (Throwable notLoadedYet) {
             return "";
         }

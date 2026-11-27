@@ -308,16 +308,10 @@ public final class Navigation {
         if (player == null)return;
 
         // 26.1 removed the overlay flag, so an action-bar line became a system message.
-        //? if >=26.1 {
-        /*player.sendSystemMessage(
-                net.minecraft.network.chat.Component.translatable(
-                        "hud.howtogo.mode_switched", mode.label()));
-        *///?} else {
         player.displayClientMessage(
                 net.minecraft.network.chat.Component.translatable(
                         "hud.howtogo.mode_switched", mode.label()),
                 true);
-        //?}
     }
 
     public static void setTarget(Destination destination) {
@@ -467,12 +461,8 @@ public final class Navigation {
         if (tripDimension != null && dimension != null && !tripDimension.equals(dimension)) {
             HowToGo.logInfo("[HowToGo] the trip was planned in {} and the player is now in {}; "
                     + "ending it rather than guiding the wrong world's roads", tripDimension, dimension);
-            //? if >=26.1 {
-            /*player.sendSystemMessage(Component.translatable("hud.howtogo.dimension_changed"));
-            *///?} else {
             player.displayClientMessage(
                     Component.translatable("hud.howtogo.dimension_changed"), true);
-            //?}
             clear();
             return;
         }

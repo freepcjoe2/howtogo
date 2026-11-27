@@ -1,11 +1,7 @@
 package bili.dongsz.howtogo.client;
 
 import bili.dongsz.howtogo.HowToGo;
-//? if fabric {
-/*import net.fabricmc.loader.api.FabricLoader;
-*///?} else {
-import net.neoforged.fml.ModList;
-//?}
+import net.minecraftforge.fml.ModList;
 
 /** Wires the road layer into Xaero's map; no Xaero type here, so a missing mod fails soft, not hard. */
 public final class RoadLayer {
@@ -20,11 +16,7 @@ public final class RoadLayer {
         if (attempted) {
             return;
         }
-        //? if fabric {
-        /*if (!FabricLoader.getInstance().isModLoaded("xaeroworldmap")) {
-        *///?} else {
         if (!ModList.get().isLoaded("xaeroworldmap")) {
-        //?}
             attempted = true;
             HowToGo.LOGGER.error("[HowToGo] Xaero's World Map is not loaded; road layer disabled");
             return;

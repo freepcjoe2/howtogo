@@ -13,13 +13,11 @@ import bili.dongsz.howtogo.transit.TransitLine;
 
 import java.util.ArrayList;
 import java.util.List;
-//? if <1.21.6 {
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.RenderStateShard;
 import net.minecraft.client.renderer.RenderType;
-//?}
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.gui.GuiGraphics;
@@ -101,7 +99,6 @@ public final class HudDraw {
         }
     }
 
-    //? if <1.21.6 {
     /**
      * The shared layer, built on first use rather than when the class is loaded.
      * Depth testing is disabled deliberately: RenderType.debugQuads would be the obvious choice, but its default depth test can bury an overlay behind the world. 1.21.6 replaced this render type with a pipeline; see HUD_PIPELINE on HudBatchLegacy and HudBatchNewer, so only the pre-1.21.6 path is built here.
@@ -129,22 +126,15 @@ public final class HudDraw {
         }
         return quads;
     }
-    //?}
 
     private HudDraw() {
     }
 
-    //? if <1.21.6 {
     /** A fresh vertex consumer for the shared layer. */
     public static VertexConsumer consumer(GuiGraphics graphics) {
         // 1.21.4 removed GuiGraphics.bufferSource(): the render buffers now hang off the game rather than the drawing context, so the same BufferSource is fetched from Minecraft instead. The source on disk carries 1.21.1's form; Stonecutter swaps the pair per node.
-        //? if >=1.21.4 {
-        /*return Minecraft.getInstance().renderBuffers().bufferSource().getBuffer(quads());
-        *///?} else {
         return graphics.bufferSource().getBuffer(quads());
-        //?}
     }
-    //?}
 
     /**
      * Opens a drawing block on a screen or the HUD, and returns where its vertices go.
@@ -153,32 +143,16 @@ public final class HudDraw {
      */
     public static Drawing beginBlock(GuiGraphics graphics) {
         // Three mutually exclusive branches rather than an if/else, because the deferring ones have to name different classes and a condition cannot nest inside a condition. 1.21.6 and 1.21.9 shape the element state differently -- see HudBatchLegacy and HudBatchNewer.
-        //? if >=1.21.9 {
-        /*graphics.pose().pushMatrix();
-        HudBatchNewer batch = HudBatchNewer.beginBatch(graphics);
-        return new Drawing(batch, batch, batch::end);
-        *///?}
-        //? if >=1.21.6 && <1.21.9 {
-        /*graphics.pose().pushMatrix();
-        HudBatchLegacy batch = HudBatchLegacy.beginBatch(graphics);
-        return new Drawing(batch, batch, batch::end);
-        *///?}
-        //? if <1.21.6 {
         PoseStack pose = graphics.pose();
         pose.pushPose();
         return new Drawing(sink(pose.last(), consumer(graphics)));
-        //?}
     }
 
     /** Closes a drawing block opened by beginBlock. */
     public static void endBlock(GuiGraphics graphics, Drawing drawing) {
         drawing.close(graphics);
-        //? if >=1.21.6 {
-        /*graphics.pose().popMatrix();
-        *///?} else {
         graphics.pose().popPose();
         graphics.flush();
-        //?}
     }
 
     /**
@@ -189,17 +163,10 @@ public final class HudDraw {
         public final VertexSink sink;
         private final java.util.function.Consumer<GuiGraphics> close;
 
-        //? if >=1.21.6 {
-        /*Drawing(Object batch, HudDraw.VertexSink sink, java.util.function.Consumer<GuiGraphics> close) {
-            this.sink = sink;
-            this.close = close;
-        }
-        *///?} else {
         Drawing(VertexSink sink) {
             this.sink = sink;
             this.close = null;
         }
-        //?}
 
         private void close(GuiGraphics graphics) {
             if (close != null) {
@@ -311,11 +278,7 @@ public final class HudDraw {
     private static void vertex(PoseStack.Pose pose, VertexConsumer vc, double x, double y,
                                int r, int g, int b, int a) {
         // VertexConsumer took a Matrix4f through 1.20.x and a PoseStack.Pose from 1.21, and the method was renamed with it: vertex(...).color(...) became addVertex(...).setColor(...). Only the wrapper and the names differ, plus endVertex(), which the older API needs. See the same helper in RoadElementRenderer for what leaving it out cost: a vertex count of 0 and a buffer that never grew.
-        //? if >=1.21 {
-        vc.addVertex(pose, (float) x, (float) y, 0.0F).setColor(r, g, b, a);
-        //?} else {
-        /*vc.vertex(pose.pose(), (float) x, (float) y, 0.0F).color(r, g, b, a).endVertex();
-        *///?}
+        vc.vertex(pose.pose(), (float) x, (float) y, 0.0F).color(r, g, b, a).endVertex();
     }
 
 

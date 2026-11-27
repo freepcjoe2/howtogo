@@ -22,10 +22,6 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 // 1.21.9 bundled mouse coordinates and the button into a record.
-//? if >=1.21.9 {
-/*import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.client.input.MouseButtonInfo;
-*///?}
 import net.minecraft.network.chat.Component;
 
 import java.util.List;
@@ -651,11 +647,7 @@ public final class TransitLineScreen extends Screen implements ParentBackdrop {
 
     @Override
     // 1.20.2 added the mouse position and the partial tick to this override; 1.20.1 takes only the graphics. Both do nothing here, so only the signature differs.
-    //? if >=1.20.2 {
-    public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-    //?} else {
-    /*public void renderBackground(GuiGraphics graphics) {
-    *///?}
+    public void renderBackground(GuiGraphics graphics) {
     }
 
     /**
@@ -1131,18 +1123,10 @@ public final class TransitLineScreen extends Screen implements ParentBackdrop {
      */
     @Override
     // 1.20.2 split the wheel delta into a horizontal and a vertical component; 1.20.1 passes one. Every use in this mod reads the vertical one, so only the signature and the super call differ.
-    //? if >=1.20.2 {
-    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-    //?} else {
-    /*public boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
-    *///?}
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
         int step = (int) Math.signum(scrollY);
         if (step == 0) {
-            //? if >=1.20.2 {
-        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
-        //?} else {
-        /*return super.mouseScrolled(mouseX, mouseY, scrollY);
-        *///?}
+        return super.mouseScrolled(mouseX, mouseY, scrollY);
         }
         if (inColumn(mouseX, mouseY, linesX)) {
             lineScroll = clampScroll(lineScroll - step, listed().size());
@@ -1157,11 +1141,7 @@ public final class TransitLineScreen extends Screen implements ParentBackdrop {
             candidatesScroll = clampScroll(candidatesScroll - step, offered().size());
             return true;
         }
-        //? if >=1.20.2 {
-        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
-        //?} else {
-        /*return super.mouseScrolled(mouseX, mouseY, scrollY);
-        *///?}
+        return super.mouseScrolled(mouseX, mouseY, scrollY);
     }
 
     /** Whether the pointer is anywhere in one column, list area and header alike. */
@@ -1173,21 +1153,9 @@ public final class TransitLineScreen extends Screen implements ParentBackdrop {
     // ----------------------------------------------------------------- input
 
     @Override
-    //? if >=1.21.9 {
-    /*public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
-        double mouseX = event.x();
-        double mouseY = event.y();
-        int button = event.button();
-    *///?} else {
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-    //?}
         if (button != MouseButton.LEFT) {
-            //? if >=1.21.9 {
-            /*return super.mouseClicked(new MouseButtonEvent(mouseX, mouseY,
-                    new MouseButtonInfo(button, 0)), false);
-            *///?} else {
             return super.mouseClicked(mouseX, mouseY, button);
-            //?}
         }
         List<TransitLine> lines = listed();
 
@@ -1272,12 +1240,7 @@ public final class TransitLineScreen extends Screen implements ParentBackdrop {
                 return true;
             }
         }
-        //? if >=1.21.9 {
-            /*return super.mouseClicked(new MouseButtonEvent(mouseX, mouseY,
-                    new MouseButtonInfo(button, 0)), false);
-            *///?} else {
             return super.mouseClicked(mouseX, mouseY, button);
-            //?}
     }
 
     private int kindAt(double mouseX, double mouseY) {
@@ -1314,12 +1277,7 @@ public final class TransitLineScreen extends Screen implements ParentBackdrop {
      */
     @Override
     // 1.21.9 turned key input into a record and moved the key codes onto the SDL-backed InputConstants. The dispatch compares the code against three numbers, so the record is unpacked on entry and reads the same on either side.
-    //? if >=1.21.9 {
-    /*public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
-        int keyCode = event.key();
-    *///?} else {
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-    //?}
         if (colourField != null && colourField.isFocused()) {
             if (keyCode == 257 || keyCode == 335) {
                 commitColour();
@@ -1332,11 +1290,7 @@ public final class TransitLineScreen extends Screen implements ParentBackdrop {
                 return true;
             }
         }
-        //? if >=1.21.9 {
-        /*return super.keyPressed(event);
-        *///?} else {
         return super.keyPressed(keyCode, scanCode, modifiers);
-        //?}
     }
 
     @Override

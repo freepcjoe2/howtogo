@@ -18,18 +18,11 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
 // 1.21.6 replaced the GUI's PoseStack with JOML's 2D matrix stack for label drawing.
-//? if >=1.21.6 {
-/*import org.joml.Matrix3x2fStack;
-*///?}
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 // 1.21.8 changed what Xaero hands its element renderer: the map supplies its own graphics interface
 // rather than the vanilla GUI context. Same role and same drawing calls, only the type name differs.
-//? if >=1.21.6 {
-/*import xaero.map.element.MapElementGraphics;
-*///?} else {
 import net.minecraft.client.gui.GuiGraphics;
-//?}
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
@@ -354,16 +347,6 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
      *
      * Read from the window on every version because Xaero's MapElementGraphics never reports a size of its own, through 26.3; its 1.21.1 counterpart read the same numbers from the window. Asking through these two keeps the five call sites identical on every version and out of reach of the build's replacement rules (a rename rule aimed at the call sites also matched this declaration). The parameter only names which graphics type the caller holds.
      */
-    //? if >=1.21.6 {
-    /*private static int mapViewRight(MapElementGraphics graphics) {
-        return Minecraft.getInstance().getWindow().getGuiScaledWidth();
-    }
-
-    private static int mapViewBottom(MapElementGraphics graphics) {
-        return Minecraft.getInstance().getWindow().getGuiScaledHeight();
-    }
-    *///?}
-    //? if <1.21.6 {
     private static int mapViewRight(GuiGraphics graphics) {
         return Minecraft.getInstance().getWindow().getGuiScaledWidth();
     }
@@ -371,7 +354,6 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
     private static int mapViewBottom(GuiGraphics graphics) {
         return Minecraft.getInstance().getWindow().getGuiScaledHeight();
     }
-    //?}
 
     /**
      * Puts the pose into screen space for a pass that projects its own screen coordinates, keeping the
@@ -388,13 +370,7 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
      */
     private static void screenSpace(PoseStack pose) {
         Matrix4f screen = pose.last().pose();
-        //? if >=26.1 {
-        /*float depth = screen.m32();
         screen.identity();
-        screen.m32(depth);
-        *///?} else {
-        screen.identity();
-        //?}
         pose.last().normal().identity();
     }
 
@@ -405,27 +381,15 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
      */
     // Two independent branches rather than an if/else, matching the viewport helpers above: an else form
     // and a whole-file fence elsewhere in this file interfered once.
-    //? if >=1.21.6 {
-    /*private static void mapLabel(MapElementGraphics graphics, Font font, String text, int x, int y,
-                                 int colour, boolean shadow) {
-        MapLabels.drawOnMap(graphics, font, text, x, y, colour, shadow);
-    }
-    *///?}
-    //? if <1.21.6 {
     private static void mapLabel(GuiGraphics graphics, Font font, String text, int x, int y,
                                  int colour, boolean shadow) {
         MapLabels.drawOnMap(graphics, font, text, x, y, colour, shadow);
     }
-    //?}
 
     /**
      * One name on the map, centred on a point and drawn at the size the map is zoomed to. Text is drawn after the pose is flattened to screen space, so scaling is put back for the text alone: push, move to the point, scale, and write at the origin. Offsets are in the name's own units, so a centred name stays centred at every size.
      */
-    //? if >=1.21.6 {
-    /*private static void drawMapLabel(MapElementGraphics graphics, Font font, String name, double x, double y,
-    *///?} else {
     private static void drawMapLabel(GuiGraphics graphics, Font font, String name, double x, double y,
-    //?}
                                      int colour, float factor) {
         // A PoseStack on every version here, unlike elsewhere in this file: labels are drawn through Xaero's
         // own graphics type, which kept handing out a PoseStack after vanilla moved to the 2D stack.
@@ -473,11 +437,7 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
     @Override
     public void renderElementShadow(RoadElement element, boolean hovered, float screenSizeBasedScale,
                                     double fracX, double fracY, ElementRenderInfo info,
-                                    //? if >=1.21.6 {
-                                    /*MapElementGraphics graphics,
-                                    *///?} else {
                                     GuiGraphics graphics,
-                                    //?}
                                     MultiBufferSource.BufferSource buffers,
                                     MultiTextureRenderTypeRendererProvider textureProvider) {
     }
@@ -485,11 +445,7 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
     @Override
     public boolean renderElement(RoadElement element, boolean hovered, double depth, float screenSizeBasedScale,
                                  double fracX, double fracY, ElementRenderInfo info,
-                                 //? if >=1.21.6 {
-                                 /*MapElementGraphics graphics,
-                                 *///?} else {
                                  GuiGraphics graphics,
-                                 //?}
                                  MultiBufferSource.BufferSource buffers,
                                  MultiTextureRenderTypeRendererProvider textureProvider) {
         PoseStack pose = graphics.pose();
@@ -524,11 +480,7 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
         // graphics' own source and are painted on the spot. The label pass's flush then flushed nothing,
         // and every shape (roads, transit lines, place markers) was painted on top of the names it belongs
         // under. Sharing the graphics' source restores the order the flush is written for.
-        //? if >=1.21.6 {
-        /*VertexConsumer vc = graphics.getBufferSource().getBuffer(RenderType.debugQuads());
-        *///?} else {
         VertexConsumer vc = buffers.getBuffer(RenderType.debugQuads());
-        //?}
 
         if (element.kind() == RoadElement.Kind.ROUTE) {
             renderRoute(element, last, vc, fracX, fracY, p10, posePerPixel);
@@ -788,11 +740,7 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
      * Road and place names, drawn in screen space above the map.
      * What a name may cost: a map with every name is a map with none -- overlapping words read as a smear. Every label is offered a box on the screen and undrawn if it cannot have one; the board keeps the boxes already given out, one rule for roads, railways and places. Order: places first, then railways, then roads. A place's name is about one point and has nowhere else to go; a road's name can repeat further along and is the commonest, so it yields. Two close places show one name until the boxes part when zoomed in -- see MapFilter#showsLabel.
      */
-    //? if >=1.21.6 {
-    /*private void renderLabels(MapElementGraphics graphics, PoseStack pose, ElementRenderInfo info,
-    *///?} else {
     private void renderLabels(GuiGraphics graphics, PoseStack pose, ElementRenderInfo info,
-    //?}
                               VertexConsumer vc,
                               java.util.List<TransitInterchanges.Interchange> interchanges,
                               Projection projection) {
@@ -896,11 +844,7 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
      *
      * Candidates go round the marker: below first, then above, sides, corners; the first whose box is clear of the board and drawn roads is taken. A candidate clear of the board but not the roads is remembered, so if none is clear of both, the best at least clear of other labels wins -- a name across a road is readable, a name across another name is not.
      */
-    //? if >=1.21.6 {
-    /*private void drawPlaceName(MapElementGraphics graphics, PoseStack pose, Font font, PlaceName place,
-    *///?} else {
     private void drawPlaceName(GuiGraphics graphics, PoseStack pose, Font font, PlaceName place,
-    //?}
                                float factor, int viewRight, int viewBottom, LabelBoard board,
                                RoadInk ink) {
         double width = font.width(place.name()) * factor;
@@ -952,11 +896,7 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
      * Draws one road's or railway's name at as many places along it as the screen calls for.
      * A road crossing the screen is useful at more than its middle, so a long road is named once per LABEL_SPACING_PX of drawn length, at most MAX_LABELS_PER_ROAD times, each still winning its box on the board. A name lies on the road, so its height is capped by the road's drawn width: a thin street keeps its name off until zoomed in enough, which is why names appear class by class. A road carries two identifiers: its name is a word belonging to the line, its number a classification read off a small coloured card. road_label_style decides which a labelled road shows (see RoadLabelStyle); with a sign, the card takes the name's box rather than being drawn beside it. Positions are per visible run, and the card is drawn upright and centred (see drawSignCard).
      */
-    //? if >=1.21.6 {
-    /*private void drawLineNames(MapElementGraphics graphics, PoseStack pose, Font font, RoadNetwork network,
-    *///?} else {
     private void drawLineNames(GuiGraphics graphics, PoseStack pose, Font font, RoadNetwork network,
-    //?}
                                boolean rail, double scale, Projection projection, int margin,
                                int viewRight, int viewBottom, LabelBoard board) {
         if (network == null || network.segmentCount() == 0) {
@@ -1080,15 +1020,9 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
      *
      * Only at LINE_NAME_LABEL_MIN_SCALE, and only where the geometry offers a place: every LineNameLabels#SPACING_BLOCKS blocks along the track plus the free room just outside both ends. The fit test and stepping live in LineNameLabels, shared with this mod's own maps.
      */
-    //? if >=1.21.6 {
-    /*private void drawTransitLineNames(MapElementGraphics graphics, Font font,
-                                      double scale, Projection projection, int margin,
-                                      int viewRight, int viewBottom, LabelBoard board) {
-    *///?} else {
     private void drawTransitLineNames(GuiGraphics graphics, Font font,
                                       double scale, Projection projection, int margin,
                                       int viewRight, int viewBottom, LabelBoard board) {
-    //?}
         if (!MapFilter.showsLines() || Math.abs(scale) < LINE_NAME_LABEL_MIN_SCALE) {
             return;
         }
@@ -1168,15 +1102,9 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
     /**
      * One line's name plate: a capsule in the line's colour with the name inside it. The rounding is the plate's height, so the ends are semicircles -- deliberately not a sign card. Ink comes from the single contrast rule the sign cards use.
      */
-    //? if >=1.21.6 {
-    /*private void drawLineNamePlate(MapElementGraphics graphics, Font font, String name,
-                                   double centreX, double centreY, double width, double height,
-                                   int colour) {
-    *///?} else {
     private void drawLineNamePlate(GuiGraphics graphics, Font font, String name,
                                    double centreX, double centreY, double width, double height,
                                    int colour) {
-    //?}
         int x1 = (int) Math.round(centreX - width / 2.0);
         int y1 = (int) Math.round(centreY - height / 2.0);
         int x2 = (int) Math.round(centreX + width / 2.0);
@@ -1396,11 +1324,7 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
      * Draws a name along its line rather than across it.
      * A road is a line and its name belongs to it; a horizontal word over a diagonal road reads as a separate object. Rotating it to the line's direction makes the name read as belonging to the road. The label pass has already flattened the pose to screen space, so the translation is in pixels and the rotation is about the label's centre; the text is drawn at the origin with half-width and half-height offsets.
      */
-    //? if >=1.21.6 {
-    /*private void drawLineLabel(MapElementGraphics graphics, PoseStack pose, Font font, String name,
-    *///?} else {
     private void drawLineLabel(GuiGraphics graphics, PoseStack pose, Font font, String name,
-    //?}
                                LinePoint at, int color, float factor) {
         // At the point the label pass walked to, not the segment's middle: the tested box and the painted
         // word used to be at different places, so a long road's labels could sit past its ends or off the
@@ -1410,11 +1334,7 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
         // 26.1 gave PoseStack a rotate(Axis, angle) taking the angle directly, so the quaternion built and
         // multiplied in is no longer needed; same rotation, one step. The two-argument form is what older
         // nodes still spell out.
-        //? if >=26.3 {
-        /*pose.rotate(Axis.ZP, at.angle());
-        *///?} else {
         pose.mulPose(Axis.ZP.rotation(at.angle()));
-        //?}
         pose.scale(factor, factor, 1.0F);
         mapLabel(graphics, font, name, -font.width(name) / 2, -LINE_LABEL_RISE_PX, color, true);
         pose.popPose();
@@ -1459,14 +1379,8 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
      * One sign card on the map: the category's colour, a one-pixel contrasting border, the number centred, and in mixed mode the road's name shrunk beneath.
      * A name belongs to the line and turns with the road; a sign is an object standing at the roadside, a plate printed straight across, and a rotated plate reads as a label lying on the road. Upright is also the only way both lines of a mixed card can be read at once. The label positions come from the visible run, as names do, so a card repeats along a long road. Its centre is the label point, not its bottom edge: a plate centred on the stroke has the road running in and out of it, like a sign standing on the road; the small size keeps the covered stretch a stretch. All in screen space after the label pass flattened the pose; fills go through MapLabels#fillOnMap so the graphics eras are one branch in one file.
      */
-    //? if >=1.21.6 {
-    /*private void drawSignCard(MapElementGraphics graphics, Font font, RoadSegment segment,
-                              SignCard card, LinePoint at, int viewRight, int viewBottom,
-                              LabelBoard board) {
-    *///?} else {
     private void drawSignCard(GuiGraphics graphics, Font font, RoadSegment segment, SignCard card,
                               LinePoint at, int viewRight, int viewBottom, LabelBoard board) {
-    //?}
         String number = segment.number();
         if (card == null || number == null || number.isBlank()) {
             return;
@@ -2411,11 +2325,7 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
      *
      * Last because drawing text flushes the vertex batch: a name written before the polylines and stop markers would leave them emitted into a buffer already sent, which is how a map ends up with no shapes and an exception in the log.
      */
-    //? if >=1.21.6 {
-    /*private void drawLineNames(MapElementGraphics graphics, List<LineLabel> labels) {
-    *///?} else {
     private void drawLineNames(GuiGraphics graphics, List<LineLabel> labels) {
-    //?}
         net.minecraft.client.gui.Font font = net.minecraft.client.Minecraft.getInstance().font;
         int margin = 64;
         int viewRight = mapViewRight(graphics) + margin;
@@ -2604,11 +2514,7 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
      * Bottom-of-screen readout: the trip readout with the editing headline on the left, the road editing controls on the right.
      * The map pose is flattened to identity first, so this draws in plain GUI coordinates. Each block is sized to its own text and inset from its own edge, so neither sits on Xaero's bars. The split is by how often each line is read: the class, its swatch and live totals belong with the readout, while the control list is a reference consulted once and kept out of the way. Every quad goes out before any string: a text draw flushes the buffer source, so keeping the fills in one pass removes the question.
      */
-    //? if >=1.21.6 {
-    /*private void renderHud(MapElementGraphics graphics, PoseStack pose) {
-    *///?} else {
     private void renderHud(GuiGraphics graphics, PoseStack pose) {
-    //?}
         Minecraft mc = Minecraft.getInstance();
         Font font = mc.font;
 
@@ -3305,10 +3211,6 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
         // offset advanced until putFloat ran past the fixed 131072-byte buffer -- the
         // IndexOutOfBoundsException that 1.20.1/1.20.4/1.20.6 builds crashed with after placing a node or
         // two, and why the edit overlay drew nothing there.
-        //? if >=1.21 {
-        vc.addVertex(pose, (float) x, (float) y, 0.0F).setColor(r, g, b, a);
-        //?} else {
-        /*vc.vertex(pose.pose(), (float) x, (float) y, 0.0F).color(r, g, b, a).endVertex();
-        *///?}
+        vc.vertex(pose.pose(), (float) x, (float) y, 0.0F).color(r, g, b, a).endVertex();
     }
 }

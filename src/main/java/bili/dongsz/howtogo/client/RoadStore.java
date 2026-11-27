@@ -6,7 +6,10 @@ import bili.dongsz.howtogo.road.RoadSegment;
 import bili.dongsz.howtogo.road.RoadStorage;
 import net.minecraft.client.Minecraft;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 
 /**
  * Client-side holder for the road network in play, plus its persistence. Data lives under config/howtogo/<world>/<dimension>.json -- the config dir, not the world save, so the same path works on multiplayer servers. Writes are debounced: edits mark the network dirty and a tick handler flushes it once the player stops.
@@ -92,6 +95,53 @@ public final class RoadStore {
         }
         network = RoadStorage.load(boundPath);
         dirty = false;
+    }
+
+    /** Returns the current dimension id (e.g. "minecraft:overworld"), or null when no level is loaded. */
+    public static String currentDimensionId() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null) {
+            return null;
+        }
+        return mc.level.dimension().location().toString();
+    }
+
+    /**
+     * Replaces the loaded road network for {@code expectedDimensionId} with a server-synced copy.
+     * Backs up any pre-existing local file once to {@code <file>.local.bak} before writing atomically.
+     */
+    public static boolean applySynced(String expectedDimensionId, byte[] rawJsonBytes, RoadNetwork parsed) {
+        String currentDim = currentDimensionId();
+        if (currentDim == null || !currentDim.equals(expectedDimensionId) || parsed == null) {
+            return false;
+        }
+        ensureBound();
+        if (boundPath == null) {
+            return false;
+        }
+        try {
+            Files.createDirectories(boundPath.getParent());
+            if (Files.isRegularFile(boundPath)) {
+                Path backup = boundPath.resolveSibling(boundPath.getFileName() + ".local.bak");
+                if (!Files.exists(backup)) {
+                    Files.copy(boundPath, backup, StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+            Path partial = boundPath.resolveSibling(boundPath.getFileName() + ".part");
+            Files.write(partial, rawJsonBytes);
+            Files.move(partial, boundPath, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException e) {
+            HowToGo.LOGGER.error("[HowToGo] sync | could not write synced road file {}", boundPath, e);
+            return false;
+        }
+        network = parsed;
+        dirty = false;
+        if (RoadEditSession.isActive()) {
+            RoadEditSession.setActive(false);
+        }
+        HowToGo.logInfo("[HowToGo] sync | applied {} nodes / {} segments for {}",
+                network.nodeCount(), network.segmentCount(), expectedDimensionId);
+        return true;
     }
 
     /** Rebinds to the current level's dimension, flushing and reloading when it changes. */

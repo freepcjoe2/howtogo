@@ -13,10 +13,6 @@ import net.minecraft.client.gui.components.EditBox;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.gui.screens.Screen;
 // 1.21.9 bundled mouse coordinates and the button into a record.
-//? if >=1.21.9 {
-/*import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.client.input.MouseButtonInfo;
-*///?}
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 
@@ -663,14 +659,7 @@ public final class RoadNameScreen extends Screen implements ParentBackdrop {
     }
 
     @Override
-    //? if >=1.21.9 {
-    /*public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
-        double mouseX = event.x();
-        double mouseY = event.y();
-        int button = event.button();
-    *///?} else {
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-    //?}
         // Drawn buttons see clicks here, before the kind row, so a press never also changes kind.
         if (button == MouseButton.LEFT) {
             for (PanelButton candidate : buttons) {
@@ -706,24 +695,14 @@ public final class RoadNameScreen extends Screen implements ParentBackdrop {
                 }
             }
         }
-        //? if >=1.21.9 {
-            /*return super.mouseClicked(new MouseButtonEvent(mouseX, mouseY,
-                    new MouseButtonInfo(button, 0)), false);
-            *///?} else {
             return super.mouseClicked(mouseX, mouseY, button);
-            //?}
     }
 
     // ---------------------------------------------------------------- screen
 
     @Override
     // 1.21.9 made key input a record and moved the key codes to InputConstants; unpack it on entry.
-    //? if >=1.21.9 {
-    /*public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
-        int keyCode = event.key();
-    *///?} else {
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-    //?}
         // Enter confirms, so a road can be named and given a storey without the mouse.
         if (keyCode == InputConstants.KEY_RETURN || keyCode == InputConstants.KEY_NUMPADENTER) {
             accept();
@@ -746,22 +725,14 @@ public final class RoadNameScreen extends Screen implements ParentBackdrop {
             stepCategory(keyCode == InputConstants.KEY_UP ? -1 : 1);
             return true;
         }
-        //? if >=1.21.9 {
-        /*return super.keyPressed(event);
-        *///?} else {
         return super.keyPressed(keyCode, scanCode, modifiers);
-        //?}
     }
 
     /**
      * The wheel steps the category while the cursor is over its box; only then is it consumed, since a wheel over the rest of the panel belongs to the map behind it.
      */
     @Override
-    //? if >=1.20.2 {
-    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-    //?} else {
-    /*public boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
-    *///?}
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
         if (isRoadEditor() && scrollY != 0 && overCategory(mouseX, mouseY)) {
             // A wheel up goes back through the class's categories; down goes on.
             stepCategory(scrollY > 0 ? -1 : 1);
@@ -772,11 +743,7 @@ public final class RoadNameScreen extends Screen implements ParentBackdrop {
             stepDirection(scrollY > 0 ? -1 : 1);
             return true;
         }
-        //? if >=1.20.2 {
-        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
-        //?} else {
-        /*return super.mouseScrolled(mouseX, mouseY, scrollY);
-        *///?}
+        return super.mouseScrolled(mouseX, mouseY, scrollY);
     }
 
     @Override
@@ -791,11 +758,7 @@ public final class RoadNameScreen extends Screen implements ParentBackdrop {
     /** No dim, no blur: the map underneath is the context for the name being typed. */
     @Override
     // 1.20.2 added the mouse position and partial tick to this override; both bodies do nothing here.
-    //? if >=1.20.2 {
-    public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-    //?} else {
-    /*public void renderBackground(GuiGraphics graphics) {
-    *///?}
+    public void renderBackground(GuiGraphics graphics) {
     }
 
     @Override

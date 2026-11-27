@@ -8,10 +8,6 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 // 1.21.9 bundled mouse coordinates and the button into a record.
-//? if >=1.21.9 {
-/*import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.client.input.MouseButtonInfo;
-*///?}
 import net.minecraft.network.chat.Component;
 
 import java.util.ArrayList;
@@ -299,14 +295,7 @@ final class RoadCategoryScreen extends Screen {
     // -------------------------------------------------------------------- input
 
     @Override
-    //? if >=1.21.9 {
-    /*public boolean mouseClicked(MouseButtonEvent event, boolean doubled) {
-        double mouseX = event.x();
-        double mouseY = event.y();
-        int button = event.button();
-    *///?} else {
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-    //?}
         if (button == MouseButton.LEFT) {
             for (PanelButton candidate : footerButtons) {
                 if (candidate.click(mouseX, mouseY)) {
@@ -337,21 +326,11 @@ final class RoadCategoryScreen extends Screen {
             armedDelete = null;
             buildRowButtons();
         }
-        //? if >=1.21.9 {
-        /*return super.mouseClicked(new MouseButtonEvent(mouseX, mouseY,
-                new MouseButtonInfo(button, 0)), false);
-        *///?} else {
         return super.mouseClicked(mouseX, mouseY, button);
-        //?}
     }
 
     @Override
-    //? if >=1.21.9 {
-    /*public boolean keyPressed(net.minecraft.client.input.KeyEvent event) {
-        int keyCode = event.key();
-    *///?} else {
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-    //?}
         // Enter is Done; Escape still closes and saves through the game's own handler.
         if (keyCode == InputConstants.KEY_RETURN || keyCode == InputConstants.KEY_NUMPADENTER) {
             done();
@@ -362,11 +341,7 @@ final class RoadCategoryScreen extends Screen {
             focusNextField();
             return true;
         }
-        //? if >=1.21.9 {
-        /*return super.keyPressed(event);
-        *///?} else {
         return super.keyPressed(keyCode, scanCode, modifiers);
-        //?}
     }
 
     /**
@@ -388,11 +363,7 @@ final class RoadCategoryScreen extends Screen {
 
     @Override
     // 1.20.2 split the wheel delta into horizontal and vertical; only the signature differs.
-    //? if >=1.20.2 {
-    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-    //?} else {
-    /*public boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
-    *///?}
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
         if (insideList(mouseX, mouseY) && scrollY != 0) {
             int next = clampScroll(scroll - (int) Math.signum(scrollY) * SCROLL_STEP);
             if (next != scroll) {
@@ -403,11 +374,7 @@ final class RoadCategoryScreen extends Screen {
                 return true;
             }
         }
-        //? if >=1.20.2 {
-        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
-        //?} else {
-        /*return super.mouseScrolled(mouseX, mouseY, scrollY);
-        *///?}
+        return super.mouseScrolled(mouseX, mouseY, scrollY);
     }
 
     // ------------------------------------------------------------------ actions
@@ -555,11 +522,7 @@ final class RoadCategoryScreen extends Screen {
      * Nothing, deliberately. The inherited body draws the vanilla blurred background under a window that paints its own; painting nothing also lets render paint the sheet before the widget pass.
      */
     @Override
-    //? if >=1.20.2 {
-    public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
-    //?} else {
-    /*public void renderBackground(GuiGraphics graphics) {
-    *///?}
+    public void renderBackground(GuiGraphics graphics) {
     }
 
     @Override

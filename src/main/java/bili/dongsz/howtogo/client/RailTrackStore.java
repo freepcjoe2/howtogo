@@ -727,11 +727,7 @@ public final class RailTrackStore {
         LevelChunkSection[] sections = chunk.getSections();
         // 1.21.4 renamed getMinBuildHeight/getMaxBuildHeight to getMinY/getMaxY; the source on disk
         // carries the 1.21.1 spelling.
-        //? if >=1.21.4 {
-        /*int minY = chunk.getMinY();
-        *///?} else {
         int minY = chunk.getMinBuildHeight();
-        //?}
         for (int index = 0; index < sections.length; index++) {
             LevelChunkSection section = sections[index];
             if (section == null || section.hasOnlyAir()) {
