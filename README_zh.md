@@ -91,7 +91,7 @@
 
 ---
 
-## 统一拉取式 HTTP 导出 API（`TFGT v3` 地形 + Roadmap 路网 + 行政区划地图）*（将在 v0.4.3 发布）*
+## 统一拉取式 HTTP 导出 API（`TFGT v3` 地形 + Roadmap 路网 + 行政区划地图）*（v0.4.3）*
 
 本分支已合并 `Histar4522/tfg-online/helper`，在 Forge 服务端内嵌统一的 HTTP 拉取服务器（通过 `config/howtogo-common.toml` `[web_export]` 或 `TFG_HELPER_*` 环境变量配置）：
 

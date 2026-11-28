@@ -1,6 +1,6 @@
 # HowToGo Web Export HTTP API Reference (v1)
 
-> **Target Release:** **v0.4.3** (`0.4.3+1.20.1`, upcoming)
+> **Version:** **v0.4.3** (`0.4.3+1.20.1`)
 >
 > **Unified Pull Architecture (`Histar4522/tfg-online/helper` Merged)** — Built on an embedded Java `HttpServer` inside Minecraft **1.20.1 Forge**, exposing **Terrain (`TFGT v3`)**, **Roadmap (`RoadMapSnapshot v3`)**, and **Administration Map (`admin-map v1`)** over a single HTTP pull API with Bearer authentication, CORS, `ETag`/`304 Not Modified`, disk + memory caching, live loaded-chunk overlay, and scheduled background snapshot pre-baking.
 
