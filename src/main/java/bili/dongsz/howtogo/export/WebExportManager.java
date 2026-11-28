@@ -1,6 +1,9 @@
 package bili.dongsz.howtogo.export;
 
 import bili.dongsz.howtogo.HowToGo;
+import bili.dongsz.howtogo.place.AddressFormatMode;
+import bili.dongsz.howtogo.place.AdminDivision;
+import bili.dongsz.howtogo.place.ResolvedPlaceAddress;
 import bili.dongsz.howtogo.road.RoadNetwork;
 import bili.dongsz.howtogo.road.RoadNode;
 import bili.dongsz.howtogo.road.RoadSegment;
@@ -35,6 +38,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -167,8 +171,9 @@ public final class WebExportManager {
             source.sendFailure(Component.literal("[HowToGo] web-export configuration error: " + invalid.getMessage()));
             return 0;
         }
-        if (!RoadSyncConfig.webExportLandscape() && !RoadSyncConfig.webExportRoads()) {
-            source.sendFailure(Component.literal("[HowToGo] web-export: both export_landscape and export_roads are disabled"));
+        if (!RoadSyncConfig.webExportLandscape() && !RoadSyncConfig.webExportRoads()
+                && !RoadSyncConfig.webExportDivisions()) {
+            source.sendFailure(Component.literal("[HowToGo] web-export: export_landscape, export_roads, and export_divisions are all disabled"));
             return 0;
         }
         UUID requesterUuid = source.getEntity() instanceof ServerPlayer player ? player.getUUID() : null;
@@ -237,9 +242,12 @@ public final class WebExportManager {
 
         boolean exportLandscape = RoadSyncConfig.webExportLandscape();
         boolean exportRoads = RoadSyncConfig.webExportRoads();
+        boolean exportDivisions = RoadSyncConfig.webExportDivisions();
         boolean onlyNearRoads = RoadSyncConfig.webExportOnlyRegionsNearRoads();
         Map<String, RoadSyncServer.ExportedRoadData> roadSnapshots =
-                (exportRoads || onlyNearRoads) ? RoadSyncServer.snapshotRoadsForExport() : Map.of();
+                (exportRoads || exportDivisions || onlyNearRoads)
+                        ? RoadSyncServer.snapshotRoadsForExport()
+                        : Map.of();
 
         RegionLandscapeRenderer.BlockBounds bounds = RoadSyncConfig.webExportBoundsEnabled()
                 ? RegionLandscapeRenderer.BlockBounds.of(
@@ -261,6 +269,7 @@ public final class WebExportManager {
                 RoadSyncConfig.webExportRequestTimeoutSeconds(),
                 exportLandscape,
                 exportRoads,
+                exportDivisions,
                 RoadSyncConfig.webExportMaxTileRadiusRegions(),
                 bounds,
                 onlyNearRoads,
@@ -279,8 +288,8 @@ public final class WebExportManager {
             WebExportUploader uploader = new WebExportUploader(
                     job.endpointUrl, job.authToken, job.allowInsecureHttp, job.requestTimeoutSeconds);
 
-            if (!job.exportLandscape && !job.exportRoads) {
-                HowToGo.LOGGER.warn("[HowToGo] web-export | both export_landscape and export_roads are false; skipping");
+            if (!job.exportLandscape && !job.exportRoads && !job.exportDivisions) {
+                HowToGo.LOGGER.warn("[HowToGo] web-export | export_landscape, export_roads, and export_divisions are false; skipping");
                 return;
             }
 
@@ -320,10 +329,12 @@ public final class WebExportManager {
                     dimManifest.put("landscape", landscape.toManifestMap(target.slug));
                 }
 
-                if (job.exportRoads) {
+                if (job.exportRoads || job.exportDivisions) {
                     if (filteredNetwork != null) {
+                        RoadNetwork exportedNetwork = selectExportNetwork(
+                                filteredNetwork, job.exportRoads, job.exportDivisions);
                         RoadExportResult roadResult = exportRoadsForDimension(
-                                target, filteredNetwork, dimState, uploader,
+                                target, exportedNetwork, dimState, uploader,
                                 job.worldName, job.exportStartMs, job.forceFull);
                         if (roadResult.uploaded) {
                             uploadedRoads++;
@@ -459,14 +470,40 @@ public final class WebExportManager {
             dimState.roadsSha256 = snapshotSha;
             uploaded = true;
         }
-        return new RoadExportResult(snapshotSha, snapshotBytes.length, network.nodeCount(), network.segmentCount(), uploaded);
+        return new RoadExportResult(snapshotSha, snapshotBytes.length,
+                network.nodeCount(), network.segmentCount(), network.divisionCount(), uploaded);
+    }
+
+    private static RoadNetwork selectExportNetwork(RoadNetwork source,
+                                                     boolean exportRoads,
+                                                     boolean exportDivisions) {
+        if (exportRoads && exportDivisions) {
+            return source;
+        }
+        RoadNetwork selected = new RoadNetwork();
+        if (exportRoads) {
+            for (RoadNode node : source.nodes()) {
+                selected.putNode(node.copy());
+            }
+            for (RoadSegment seg : source.segments()) {
+                selected.putSegment(seg.copy());
+            }
+        }
+        if (exportDivisions) {
+            for (AdminDivision div : source.divisions()) {
+                selected.putDivision(div.copy());
+            }
+        }
+        return selected;
     }
 
     private static String buildFilterSignature(ExportJobInput job) {
         return (job.bounds != null ? job.bounds.signature() : "")
                 + "|near=" + job.onlyRegionsNearRoads
                 + "|pad=" + job.roadTilePaddingRegions
-                + "|rad=" + job.maxTileRadiusRegions;
+                + "|rad=" + job.maxTileRadiusRegions
+                + "|roads=" + job.exportRoads
+                + "|divs=" + job.exportDivisions;
     }
 
     /**
@@ -519,6 +556,32 @@ public final class WebExportManager {
                 filtered.putNode(node.copy());
             }
         }
+        for (AdminDivision div : source.divisions()) {
+            if (div.hasChunks()) {
+                Set<Long> keptChunks = new LinkedHashSet<>();
+                for (long key : div.chunks()) {
+                    int cMinX = AdminDivision.chunkX(key) * 16;
+                    int cMinZ = AdminDivision.chunkZ(key) * 16;
+                    if (cMinX + 15 >= bounds.minX() && cMinX <= bounds.maxX()
+                            && cMinZ + 15 >= bounds.minZ() && cMinZ <= bounds.maxZ()) {
+                        keptChunks.add(key);
+                    }
+                }
+                if (!keptChunks.isEmpty()) {
+                    filtered.putDivision(div.withChunks(keptChunks));
+                }
+            } else if (div.hasArea()) {
+                if (div.maxX() >= bounds.minX() && div.minX() <= bounds.maxX()
+                        && div.maxZ() >= bounds.minZ() && div.minZ() <= bounds.maxZ()) {
+                    filtered.putDivision(div.copy());
+                }
+            }
+        }
+        for (AdminDivision div : new ArrayList<>(filtered.divisions())) {
+            if (div.hasParent() && filtered.division(div.parentId()) == null) {
+                filtered.putDivision(div.withParentId(0));
+            }
+        }
         return filtered;
     }
 
@@ -560,6 +623,19 @@ public final class WebExportManager {
             if (node.type() != RoadNode.Type.POI) {
                 continue;
             }
+            ResolvedPlaceAddress resolved = ResolvedPlaceAddress.resolve(
+                    network, node.x(), node.z(), 32.0, node.address(), null);
+            RoadMapSnapshot.Address snapshotAddr = resolved.hasStructuredFields()
+                    ? new RoadMapSnapshot.Address(
+                            resolved.streetNumber(),
+                            resolved.street(),
+                            resolved.district(),
+                            resolved.city(),
+                            resolved.province(),
+                            resolved.region(),
+                            resolved.format(AddressFormatMode.WESTERN_COMMA, false),
+                            resolved.format(AddressFormatMode.EASTERN_HIERARCHY, true))
+                    : null;
             places.add(new RoadMapSnapshot.Place(
                     Integer.toString(node.id()),
                     node.name(),
@@ -571,7 +647,8 @@ public final class WebExportManager {
                     List.of(),
                     false,
                     "",
-                    false));
+                    false,
+                    snapshotAddr));
         }
         return places;
     }
@@ -678,7 +755,8 @@ public final class WebExportManager {
         }
     }
 
-    private record RoadExportResult(String sha256, int bytes, int nodes, int segments, boolean uploaded) {
+    private record RoadExportResult(String sha256, int bytes, int nodes, int segments,
+                                    int divisions, boolean uploaded) {
         Map<String, Object> toManifestMap(String dimSlug) {
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("path", "dimensions/" + dimSlug + "/roads.json");
@@ -686,6 +764,7 @@ public final class WebExportManager {
             out.put("bytes", bytes);
             out.put("nodes", nodes);
             out.put("segments", segments);
+            out.put("divisions", divisions);
             return out;
         }
     }
@@ -702,6 +781,7 @@ public final class WebExportManager {
             int requestTimeoutSeconds,
             boolean exportLandscape,
             boolean exportRoads,
+            boolean exportDivisions,
             int maxTileRadiusRegions,
             RegionLandscapeRenderer.BlockBounds bounds,
             boolean onlyRegionsNearRoads,

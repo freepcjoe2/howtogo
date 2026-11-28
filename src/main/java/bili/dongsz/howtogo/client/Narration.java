@@ -121,6 +121,29 @@ public final class Narration {
         return unavailable;
     }
 
+    /**
+     * Speaks a short sample phrase immediately through the OS text-to-speech engine to test audio,
+     * regardless of whether turn-by-turn voice announcements are currently toggled on.
+     * @return false if the speech engine is already known to be unavailable; true otherwise
+     */
+    public static boolean testVoice() {
+        ensureSpeaker();
+        noteEngine();
+        if (engineKnown && !engineActive) {
+            return false;
+        }
+        String phrase = Component.translatable("hud.howtogo.speak_test").getString();
+        if (phrase == null || phrase.isBlank()) {
+            return !unavailable;
+        }
+        lastSpoken = null;
+        synchronized (LOCK) {
+            pending = phrase;
+            LOCK.notifyAll();
+        }
+        return true;
+    }
+
 
     private static void update() {
         ticks++;

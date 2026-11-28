@@ -22,52 +22,75 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Client-side state for server road network synchronization.
- * Automatically pulls matching dimensions when connected to a server that has sync data, unless
- * paused by the player via {@code /htg sync pause}.
+ * Always downloads matching dimensions automatically on multiplayer servers (never auto-overwriting
+ * singleplayer worlds); OPs push updates manually via {@code /htg upload}.
  */
 public final class RoadSyncClient {
 
+    private static final long REQUEST_RETRY_MS = 10_000L;
     private static final AtomicInteger NEXT_UPLOAD_ID = new AtomicInteger(1);
 
     private static final Map<String, RoadSyncNet.ManifestEntry> SERVER_MANIFEST = new LinkedHashMap<>();
     private static final Map<String, String> SYNCED_HASHES = new HashMap<>();
+    private static final Map<String, String> FAILED_HASHES = new HashMap<>();
     private static final Map<Integer, IncomingTransfer> INCOMING = new HashMap<>();
 
     private static Object activeConnection;
     private static boolean serverAvailable;
     private static boolean serverEnabled;
-    private static boolean paused;
+    private static String inFlightDimension;
+    private static String inFlightSha;
+    private static long inFlightSentAtMs;
+    private static String pendingUploadDimension;
+    private static String pendingUploadSha;
 
     private RoadSyncClient() {
     }
 
     public static void onClientTick() {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null || mc.getConnection() == null) {
-            resetSession();
+        Object conn = mc.getConnection();
+        if (conn == null) {
+            if (activeConnection != null || serverAvailable) {
+                resetSession();
+            }
             return;
         }
-        Object conn = mc.getConnection();
         if (conn != activeConnection) {
             resetSession();
             activeConnection = conn;
         }
+        if (mc.level == null) {
+            return;
+        }
+        requestMissingIfNeeded(mc);
     }
 
     private static void resetSession() {
         activeConnection = null;
         serverAvailable = false;
         serverEnabled = false;
-        paused = false;
         SERVER_MANIFEST.clear();
         SYNCED_HASHES.clear();
+        FAILED_HASHES.clear();
         INCOMING.clear();
+        clearInFlight();
+        pendingUploadDimension = null;
+        pendingUploadSha = null;
+    }
+
+    private static void clearInFlight() {
+        inFlightDimension = null;
+        inFlightSha = null;
+        inFlightSentAtMs = 0L;
     }
 
     public static void onManifest(RoadSyncNet.SyncManifestS2C msg) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.getConnection() != null) {
-            activeConnection = mc.getConnection();
+        Object conn = mc.getConnection();
+        if (conn != null && conn != activeConnection) {
+            resetSession();
+            activeConnection = conn;
         }
         serverAvailable = true;
         serverEnabled = msg.enabled();
@@ -76,8 +99,23 @@ public final class RoadSyncClient {
             SERVER_MANIFEST.put(entry.dimensionId(), entry);
         }
 
-        // Never auto-overwrite singleplayer local roads; singleplayer users can still use /htg sync pull.
-        if (!serverEnabled || paused || mc.hasSingleplayerServer()) {
+        if (inFlightDimension != null) {
+            RoadSyncNet.ManifestEntry activeEntry = SERVER_MANIFEST.get(inFlightDimension);
+            if (activeEntry == null || !activeEntry.sha256().equals(inFlightSha)) {
+                clearInFlight();
+            }
+        }
+        FAILED_HASHES.entrySet().removeIf(failed -> {
+            RoadSyncNet.ManifestEntry entry = SERVER_MANIFEST.get(failed.getKey());
+            return entry == null || !entry.sha256().equals(failed.getValue());
+        });
+
+        requestMissingIfNeeded(mc);
+    }
+
+    private static void requestMissingIfNeeded(Minecraft mc) {
+        // Never auto-overwrite singleplayer local roads.
+        if (!serverAvailable || !serverEnabled || mc.hasSingleplayerServer() || mc.level == null) {
             return;
         }
         String dim = RoadStore.currentDimensionId();
@@ -85,14 +123,35 @@ public final class RoadSyncClient {
             return;
         }
         RoadSyncNet.ManifestEntry entry = SERVER_MANIFEST.get(dim);
-        if (entry != null && !entry.sha256().equals(SYNCED_HASHES.get(dim))) {
-            RoadSyncNet.sendToServer(new RoadSyncNet.SyncRequestC2S(dim));
+        if (entry == null) {
+            return;
         }
+        if (entry.sha256().equals(SYNCED_HASHES.get(dim))
+                || entry.sha256().equals(FAILED_HASHES.get(dim))) {
+            return;
+        }
+        String localSha = RoadStore.currentFileSha256(dim);
+        if (entry.sha256().equals(localSha)) {
+            SYNCED_HASHES.put(dim, entry.sha256());
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (dim.equals(inFlightDimension) && entry.sha256().equals(inFlightSha)
+                && now - inFlightSentAtMs < REQUEST_RETRY_MS) {
+            return;
+        }
+        inFlightDimension = dim;
+        inFlightSha = entry.sha256();
+        inFlightSentAtMs = now;
+        RoadSyncNet.sendToServer(new RoadSyncNet.SyncRequestC2S(dim));
     }
 
     public static void onChunk(RoadSyncNet.SyncChunkS2C msg) {
         if (msg.totalChunks() <= 0 || msg.chunkIndex() < 0 || msg.chunkIndex() >= msg.totalChunks()) {
             INCOMING.remove(msg.transferId());
+            if (msg.dimensionId() != null && msg.dimensionId().equals(inFlightDimension)) {
+                clearInFlight();
+            }
             return;
         }
         IncomingTransfer transfer = INCOMING.get(msg.transferId());
@@ -104,6 +163,9 @@ public final class RoadSyncClient {
         }
         if (msg.chunkIndex() != transfer.nextIndex) {
             INCOMING.remove(msg.transferId());
+            if (msg.dimensionId().equals(inFlightDimension)) {
+                clearInFlight();
+            }
             return;
         }
         transfer.bytes.writeBytes(msg.data());
@@ -112,6 +174,9 @@ public final class RoadSyncClient {
             return;
         }
         INCOMING.remove(msg.transferId());
+        if (transfer.dimensionId.equals(inFlightDimension)) {
+            clearInFlight();
+        }
 
         int maxBytes = RoadSyncConfig.maxNetworkBytes();
         byte[] raw;
@@ -124,6 +189,7 @@ public final class RoadSyncClient {
             }
             parsed = RoadStorage.parseJson(new String(raw, StandardCharsets.UTF_8));
         } catch (IOException | RuntimeException e) {
+            FAILED_HASHES.put(transfer.dimensionId, transfer.sha256);
             HowToGo.LOGGER.warn("[HowToGo] sync | failed receiving roads for {}: {}",
                     transfer.dimensionId, e.toString());
             say(Component.translatable("command.howtogo.sync.receive_failed",
@@ -133,12 +199,19 @@ public final class RoadSyncClient {
 
         if (RoadStore.applySynced(transfer.dimensionId, raw, parsed)) {
             SYNCED_HASHES.put(transfer.dimensionId, transfer.sha256);
+            FAILED_HASHES.remove(transfer.dimensionId);
             say(Component.translatable("command.howtogo.sync.applied",
                     transfer.dimensionId, parsed.nodeCount(), parsed.segmentCount()));
         }
     }
 
     public static void onUploadResult(RoadSyncNet.SyncUploadResultS2C msg) {
+        if (msg.success() && pendingUploadDimension != null && pendingUploadSha != null) {
+            SYNCED_HASHES.put(pendingUploadDimension, pendingUploadSha);
+            FAILED_HASHES.remove(pendingUploadDimension);
+        }
+        pendingUploadDimension = null;
+        pendingUploadSha = null;
         Component text = switch (msg.messageKey()) {
             case "command.howtogo.sync.upload.done" ->
                     Component.translatable(msg.messageKey(), msg.arg1(), msg.arg2());
@@ -162,9 +235,7 @@ public final class RoadSyncClient {
             lines.add(Component.translatable("command.howtogo.sync.status.disabled"));
             return lines;
         }
-        lines.add(Component.translatable(paused
-                ? "command.howtogo.sync.status.paused"
-                : "command.howtogo.sync.status.active", SERVER_MANIFEST.size()));
+        lines.add(Component.translatable("command.howtogo.sync.status.active", SERVER_MANIFEST.size()));
         String currentDim = RoadStore.currentDimensionId();
         for (RoadSyncNet.ManifestEntry entry : SERVER_MANIFEST.values()) {
             boolean synced = entry.sha256().equals(SYNCED_HASHES.get(entry.dimensionId()));
@@ -180,30 +251,6 @@ public final class RoadSyncClient {
         return lines;
     }
 
-    public static Component pullNow() {
-        if (!serverAvailable) {
-            return Component.translatable("command.howtogo.sync.status.unavailable");
-        }
-        if (!serverEnabled) {
-            return Component.translatable("command.howtogo.sync.status.disabled");
-        }
-        paused = false;
-        String dim = RoadStore.currentDimensionId();
-        if (dim == null) {
-            return Component.translatable("command.howtogo.sync.no_dimension");
-        }
-        if (!SERVER_MANIFEST.containsKey(dim)) {
-            return Component.translatable("command.howtogo.sync.no_server_dimension", dim);
-        }
-        RoadSyncNet.sendToServer(new RoadSyncNet.SyncRequestC2S(dim));
-        return Component.translatable("command.howtogo.sync.pulling", dim);
-    }
-
-    public static Component pause() {
-        paused = true;
-        return Component.translatable("command.howtogo.sync.paused");
-    }
-
     public static Component uploadCurrent() {
         if (!serverAvailable) {
             return Component.translatable("command.howtogo.sync.status.unavailable");
@@ -211,13 +258,17 @@ public final class RoadSyncClient {
         if (!serverEnabled) {
             return Component.translatable("command.howtogo.sync.status.disabled");
         }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player != null && !mc.player.hasPermissions(1)) {
+            return Component.translatable("command.howtogo.sync.upload.op_required");
+        }
         String dim = RoadStore.currentDimensionId();
         if (dim == null) {
             return Component.translatable("command.howtogo.sync.no_dimension");
         }
         RoadStore.saveNow();
         RoadNetwork network = RoadStore.get();
-        if (network.nodeCount() == 0 && network.segmentCount() == 0) {
+        if (network.nodeCount() == 0 && network.segmentCount() == 0 && network.divisionCount() == 0) {
             return Component.translatable("command.howtogo.sync.upload.empty");
         }
         byte[] raw = RoadStorage.toJson(network).getBytes(StandardCharsets.UTF_8);
@@ -232,6 +283,8 @@ public final class RoadSyncClient {
         } catch (IOException e) {
             return Component.translatable("command.howtogo.sync.upload.failed", e.toString());
         }
+        pendingUploadDimension = dim;
+        pendingUploadSha = RoadSyncCodec.sha256Hex(raw);
         int totalChunks = Math.max(1, (gz.length + RoadSyncCodec.CHUNK_SIZE - 1) / RoadSyncCodec.CHUNK_SIZE);
         int transferId = NEXT_UPLOAD_ID.getAndIncrement();
         for (int i = 0; i < totalChunks; i++) {

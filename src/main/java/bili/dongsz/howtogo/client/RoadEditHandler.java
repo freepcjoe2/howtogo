@@ -82,7 +82,7 @@ public final class RoadEditHandler {
         Minecraft minecraft = Minecraft.getInstance();
         while (MAIN_MENU.consumeClick()) {
             if (Screens.current() == null && minecraft.level != null && minecraft.player != null) {
-                Screens.set(new MainScreen());
+                Screens.set(new DestinationScreen(null));
             }
         }
     }
@@ -103,6 +103,9 @@ public final class RoadEditHandler {
     }
 
     private static boolean mousePress(int button) {
+        if (DivisionEditSession.isActive() || MapFilterOverlay.isCursorOverRoadModeBar()) {
+            return false;
+        }
         Screen screen = Screens.current();
 
         // Picking a destination comes before the typing gate: a click is not a typed character, so a focused text field -- the map's search box most of the time -- must not swallow it. The map's own switches are handled by MapFilterOverlay.
@@ -217,6 +220,7 @@ public final class RoadEditHandler {
 
         // 1.21.9 made KeyMapping matches take the key event record, so it is built here. The dispatch keeps int parameters because it compares the key against a dozen constants, and a condition at each would be a dozen chances to invert one.
         if (TOGGLE_EDIT.matches(key, scanCode)) {
+            DivisionEditSession.deactivate();
             RoadEditSession.toggle();
             HowToGo.logInfo("[HowToGo] road editing {}",
                     RoadEditSession.isActive() ? "enabled" : "disabled");
@@ -329,7 +333,7 @@ public final class RoadEditHandler {
     /**
      * Whether a text field has the focus, so the next letter is text rather than a shortcut. Asked of the screen's own focus, because every field the game builds reports itself there.
      */
-    private static boolean isTyping(Screen screen) {
+    static boolean isTyping(Screen screen) {
         return screen.getFocused() instanceof EditBox;
     }
 

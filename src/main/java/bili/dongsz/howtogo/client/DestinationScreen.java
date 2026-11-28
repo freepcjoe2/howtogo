@@ -2,8 +2,11 @@ package bili.dongsz.howtogo.client;
 
 import bili.dongsz.howtogo.RoadConfig;
 import bili.dongsz.howtogo.api.DestinationSources;
+import bili.dongsz.howtogo.place.AddressQueryMode;
+import bili.dongsz.howtogo.place.AddressSearch;
 import bili.dongsz.howtogo.place.PlaceDetails;
 import bili.dongsz.howtogo.place.PlaceSources;
+import bili.dongsz.howtogo.place.ResolvedPlaceAddress;
 import bili.dongsz.howtogo.road.RoadChains;
 import bili.dongsz.howtogo.road.RoadClass;
 import bili.dongsz.howtogo.road.RoadNetwork;
@@ -14,7 +17,6 @@ import bili.dongsz.howtogo.route.Route;
 import bili.dongsz.howtogo.route.RouteOption;
 import bili.dongsz.howtogo.route.RoutePreferences;
 import bili.dongsz.howtogo.route.RouteStrategy;
-import bili.dongsz.howtogo.route.TravelMode;
 import bili.dongsz.howtogo.store.RoutePreferenceStore;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -31,9 +33,12 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
 
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -99,10 +104,10 @@ public final class DestinationScreen extends Screen {
     private static final int PADDING = 8;
     private static final int HEADER_HEIGHT = 16;
     private static final int SEARCH_HEIGHT = 16;
+    private static final int QUERY_MODE_WIDTH = 56;
     private static final int GAP = 5;
     private static final int GAP_PACKED = 3;
     private static final int FOOTER_HEIGHT = 22;
-    private static final int MODE_ROW_HEIGHT = 18;
     private static final int PREFERENCE_ROW_HEIGHT = 16;
     private static final int PREFERENCE_ROW_PACKED = 14;
     private static final int CLASS_ROW_HEIGHT = 16;
@@ -118,22 +123,25 @@ public final class DestinationScreen extends Screen {
     private static final int MIN_MAP_HEIGHT = 42;
 
     private static final double DEFAULT_VIEW_RADIUS = 260.0;
-    private static final double MIN_VIEW_RADIUS = 40.0;
-    private static final double MAX_VIEW_RADIUS = 3000.0;
+    private static final double MIN_VIEW_RADIUS = 20.0;
+    private static final double MAX_VIEW_RADIUS = 10000.0;
 
     private static final int RECENTER_SIZE = 11;
+    private static final int MAP_BUTTON_GAP = 2;
 
     /*
      * The controls' motion is a pool indexed by slot rather than by object: a chip is a rectangle the
      * drawing and the hit test rebuild from the layout every frame. Each row owns a block wider than any
      * row needs, and every access is doubled -- the cursor arriving and the control being switched on.
      */
-    private static final int CHIP_MODE = 0;
     private static final int CHIP_PREFERENCE = 16;
     private static final int CHIP_CLASS = 32;
     private static final int CHIP_TRANSIT = 48;
     private static final int CHIP_BAR = 64;
     private static final int CHIP_FOOTER = 80;
+    private static final int CHIP_QUERY_MODE = 96;
+    private static final int CHIP_MAIN_MENU = 100;
+    private static final int MAIN_BUTTON_HEIGHT = 14;
 
     private final Screen parent;
 
@@ -276,6 +284,11 @@ public final class DestinationScreen extends Screen {
      */
     private final Set<Destination> descriptionMatches = new HashSet<>();
 
+    /** Places matched via their real-life address/division fields and their formatted subtitle. */
+    private final Map<Destination, String> addressMatches = new HashMap<>();
+
+    private int queryModeX;
+
     private double mapCenterX;
     private double mapCenterZ;
     private double viewRadius = DEFAULT_VIEW_RADIUS;
@@ -308,7 +321,6 @@ public final class DestinationScreen extends Screen {
     private int mapW;
     private int mapH;
     private int listTop;
-    private int modeY;
     private int preferenceY;
     private int classY;
     private int transitY;
@@ -329,8 +341,6 @@ public final class DestinationScreen extends Screen {
     private int rowHeight;
     private int rowRemainder;
     private int bandHeight;
-    private int modeButtonsX;
-    private int modeButtonWidth;
     private int preferenceButtonWidth;
     private int classButtonWidth;
 
@@ -365,9 +375,14 @@ public final class DestinationScreen extends Screen {
         measureControls();
         laidOutFold = fold;
 
-        searchField = new EditBox(font, rowX, searchY, rowW, SEARCH_HEIGHT,
+        int searchW = Math.max(80, rowW - QUERY_MODE_WIDTH - GAP);
+        queryModeX = rowX + searchW + GAP;
+        searchField = new EditBox(font, rowX, searchY, searchW, SEARCH_HEIGHT,
                 Component.translatable("screen.howtogo.search"));
         searchField.setHint(Component.translatable("screen.howtogo.search"));
+        if (!lastQuery.isEmpty()) {
+            searchField.setValue(lastQuery);
+        }
         searchField.setResponder(value -> {
             if (!value.equals(lastQuery)) {
                 lastQuery = value;
@@ -405,17 +420,11 @@ public final class DestinationScreen extends Screen {
                 + (1.0F - fold) * plansBlock);
         stackTop = stackBottom - stack;
 
-        // The four rows, in the place the open layout gives them. Their bottom is the bottom of the
+        // Three control rows, in the place the open layout gives them. Their bottom is the bottom of the
         // shared block when the controls are open, and the fold only takes height off the top.
         controlsY = stackBottom - controlsBlockHeight();
-        modeY = controlsY;
-        preferenceY = modeY + MODE_ROW_HEIGHT + gap;
+        preferenceY = controlsY;
         classY = preferenceY + preferenceRowHeight + gap;
-        // The transit guidance switch has a row of its own rather than a fourth chip beside the
-        // other three: at the panel's narrowest the three already only just fit, and a fourth
-        // would cut every label on the row down to two or three letters. One row of its own
-        // reads in both languages and leaves room for the next switch that belongs to one mode
-        // rather than to every plan.
         transitY = classY + classRowHeight + gap;
         // The plans are bottom-aligned in the same block, so they sit directly above the bar when
         // the controls are folded and cannot move as the block above them grows.
@@ -423,16 +432,11 @@ public final class DestinationScreen extends Screen {
     }
 
     /**
-     * Measures the four control rows' buttons from the panel's width and the gap in force: a caption,
+     * Measures the control rows' buttons from the panel's width and the gap in force: a caption,
      * then equal buttons filling the rest. Called on every relayout, because a short window packs a
      * different gap and a row measured against the other one overflows the panel.
      */
     private void measureControls() {
-        int captionWidth = font.width(modeCaption()) + gap;
-        int modeCount = TravelMode.values().length;
-        modeButtonWidth = Math.max(36, (rowW - captionWidth - gap * (modeCount - 1)) / modeCount);
-        modeButtonsX = rowX + captionWidth;
-
         int preferenceCaption = Math.max(font.width(metricCaption()), font.width(majorRoadsCaption()))
                 + gap;
         // Three switches share this row now: the metric, the major-road preference and the voice
@@ -507,8 +511,11 @@ public final class DestinationScreen extends Screen {
      * and the drawn columns cannot drift apart.
      */
     private void computePanelLayout() {
+        double guiScale = RoadConfig.guiMapScale();
+        int scaledMax = Math.max(MAX_PANEL_WIDTH, (int) Math.round(MAX_PANEL_WIDTH * guiScale));
+        int scaledSingle = Math.max(PANEL_WIDTH, (int) Math.round(PANEL_WIDTH * guiScale));
         int usable = Math.max(MIN_PANEL_WIDTH, width - MARGIN * 2);
-        int twoColumnWidth = Math.min(MAX_PANEL_WIDTH, usable) - PADDING * 2;
+        int twoColumnWidth = Math.min(scaledMax, usable) - PADDING * 2;
         // Both minimums are only meaningful for the width they are applied to: a share of a narrow
         // content area can land under its own floor, so the test is made on the columns the share
         // actually produces rather than on the minimums alone.
@@ -522,7 +529,7 @@ public final class DestinationScreen extends Screen {
             mapPaneW = mapPaneWidth(panelW - PADDING * 2);
             listPaneW = listPaneWidth(panelW - PADDING * 2);
         } else {
-            panelW = Math.max(MIN_PANEL_WIDTH, Math.min(PANEL_WIDTH, usable));
+            panelW = Math.max(MIN_PANEL_WIDTH, Math.min(scaledSingle, usable));
             mapPaneW = panelW - PADDING * 2;
             listPaneW = mapPaneW;
         }
@@ -630,7 +637,7 @@ public final class DestinationScreen extends Screen {
     }
 
     private int controlsBlockHeight() {
-        return MODE_ROW_HEIGHT + preferenceRowHeight + classRowHeight + transitRowHeight + gap * 3;
+        return preferenceRowHeight + classRowHeight + transitRowHeight + gap * 2;
     }
 
     /**
@@ -952,6 +959,10 @@ public final class DestinationScreen extends Screen {
      * every other row keeps.
      */
     private String secondLine(Destination destination, int width) {
+        String matchedAddress = addressMatches.get(destination);
+        if (matchedAddress != null && !matchedAddress.isEmpty()) {
+            return PlaceText.ellipsis(font, matchedAddress, width);
+        }
         if (descriptionMatches.contains(destination)) {
             String summary = PlaceText.summary(font,
                     PlaceDetailStore.detailsOf(destination).description(), width);
@@ -959,12 +970,25 @@ public final class DestinationScreen extends Screen {
                 return summary;
             }
         }
+        String compact = PlaceAddressView.formatted(destination);
+        if (!compact.isEmpty()) {
+            return PlaceText.ellipsis(font, compact, width);
+        }
         return PlaceText.ellipsis(font, destination.coordinates(), width);
     }
 
     private int footerHeight() {
-        return PREVIEW_LINE_HEIGHT + MODE_ROW_HEIGHT + preferenceRowHeight + classRowHeight
+        return PREVIEW_LINE_HEIGHT + preferenceRowHeight + classRowHeight
                 + transitRowHeight + FOOTER_HEIGHT + PADDING;
+    }
+
+    private void zoomBy(double factor) {
+        targetViewRadius = Math.max(MIN_VIEW_RADIUS,
+                Math.min(MAX_VIEW_RADIUS, targetViewRadius * factor));
+        targetCenterX = mapCenterX;
+        targetCenterZ = mapCenterZ;
+        momentumX = 0;
+        momentumZ = 0;
     }
 
     /**
@@ -1098,44 +1122,46 @@ public final class DestinationScreen extends Screen {
      */
     private void applyFilter() {
         descriptionMatches.clear();
-        String query = lastQuery == null ? "" : lastQuery.trim().toLowerCase(Locale.ROOT);
+        addressMatches.clear();
+        String query = lastQuery == null ? "" : lastQuery.trim();
         if (query.isEmpty()) {
             shown = all;
         } else {
-            List<Destination> matches = new ArrayList<>();
+            AddressQueryMode queryMode = RoadConfig.addressQueryMode();
+            boolean preferEastern = PlaceAddressView.preferEasternLocale();
+            record Scored(Destination destination, int score) {
+            }
+            List<Scored> scored = new ArrayList<>();
             for (Destination destination : all) {
-                // A source may ask not to be searched: its list is long, untyped and better browsed
-                // by hand, and matching it would bury the names the player meant to find. Not being
-                // searchable is not being hidden -- with an empty query the list is shown whole.
                 if (!DestinationSources.searchable(destination.source())) {
                     continue;
                 }
-                if (destination.name().toLowerCase(Locale.ROOT).contains(query)
-                        || destination.coordinates().contains(query)) {
-                    matches.add(destination);
+                ResolvedPlaceAddress addr = PlaceAddressView.resolve(destination);
+                PlaceDetails details = PlaceDetailStore.detailsOf(destination);
+                AddressSearch.Result result = AddressSearch.match(
+                        query, queryMode, destination.name(), destination.coordinates(),
+                        addr, details, preferEastern);
+                if (!result.matched()) {
                     continue;
                 }
-                if (matchesWrittenText(destination, query)) {
-                    matches.add(destination);
+                scored.add(new Scored(destination, result.score()));
+                if (result.matchedByAddress()) {
+                    String formatted = addr.format(RoadConfig.addressFormatMode(), preferEastern);
+                    if (!formatted.isEmpty()) {
+                        addressMatches.put(destination, formatted);
+                    }
+                } else if (result.matchedByDescription()) {
                     descriptionMatches.add(destination);
                 }
             }
-            shown = matches;
+            scored.sort(Comparator.comparingInt(Scored::score).reversed());
+            List<Destination> ordered = new ArrayList<>(scored.size());
+            for (Scored s : scored) {
+                ordered.add(s.destination());
+            }
+            shown = ordered;
         }
         scroll = 0;
-    }
-
-    private static boolean matchesWrittenText(Destination destination, String query) {
-        PlaceDetails details = PlaceDetailStore.detailsOf(destination);
-        if (details.description().toLowerCase(Locale.ROOT).contains(query)) {
-            return true;
-        }
-        for (String tag : details.tags()) {
-            if (tag.toLowerCase(Locale.ROOT).contains(query)) {
-                return true;
-            }
-        }
-        return false;
     }
 
 
@@ -1188,8 +1214,9 @@ public final class DestinationScreen extends Screen {
         HudDraw.outlineRounded(graphics, panelX, panelY, panelX + panelW, panelY + panelHeight,
                 CORNER_RADIUS, UiMotion.fade(UiTheme.panelEdge(), surface));
 
-        graphics.drawString(font, title, panelX + PADDING, panelY + PADDING,
-                UiMotion.fade(UiTheme.header(), open), false);
+        int titleMaxWidth = Math.max(0, mainMenuX() - (panelX + PADDING) - 6);
+        graphics.drawString(font, font.plainSubstrByWidth(title.getString(), titleMaxWidth),
+                panelX + PADDING, panelY + PADDING, UiMotion.fade(UiTheme.header(), open), false);
 
         drawPickerMap(graphics, mouseX, mouseY);
         drawList(graphics, mouseX, mouseY);
@@ -1212,7 +1239,6 @@ public final class DestinationScreen extends Screen {
         // value. Rows are drawn wherever the fold is off its collapsed end, clipped to the block.
         if (fold > 0.004F && stackBottom > stackTop) {
             UiMotion.clip(graphics, panelX, stackTop, panelX + panelW, stackBottom);
-            drawModeSelector(graphics, mouseX, mouseY);
             drawPreferenceControls(graphics, mouseX, mouseY);
             drawClassControls(graphics, mouseX, mouseY);
             drawTransitControls(graphics, mouseX, mouseY);
@@ -1222,6 +1248,8 @@ public final class DestinationScreen extends Screen {
         // it says on the right changes, where it is does not.
         drawControlsSummary(graphics, mouseX, mouseY);
         drawFooter(graphics, mouseX, mouseY);
+        drawQueryModeChip(graphics, mouseX, mouseY);
+        drawMainMenuButton(graphics, mouseX, mouseY);
 
         super.render(graphics, mouseX, mouseY, partialTick);
         // Last statement of the frame: nothing above drew outside the displacement, and the pose is
@@ -1956,11 +1984,29 @@ public final class DestinationScreen extends Screen {
             }
         }
 
-        // "Back to me": after panning, the player marker can be far off the visible area.
+        // "Back to me": after panning, the player marker can be far off the visible area, plus +/- zoom buttons.
         int bx = mapX + mapW - RECENTER_SIZE - 2;
         int by = mapY + 2;
+        if (mapW >= RECENTER_SIZE * 3 + MAP_BUTTON_GAP * 2 + 8) {
+            int plusX = bx - RECENTER_SIZE - MAP_BUTTON_GAP;
+            int minusX = plusX - RECENTER_SIZE - MAP_BUTTON_GAP;
+            boolean hoveredMinus = isInside(mouseX, mouseY, minusX, by, RECENTER_SIZE, RECENTER_SIZE);
+            HudDraw.fillRounded(graphics, minusX, by, minusX + RECENTER_SIZE, by + RECENTER_SIZE, 2,
+                    UiMotion.fade(hoveredMinus ? UiTheme.buttonHover() : UiTheme.mapButton(), open));
+            int mw = font.width("-");
+            graphics.drawString(font, "-", minusX + (RECENTER_SIZE - mw) / 2,
+                    by + (RECENTER_SIZE - 8) / 2, UiMotion.fade(UiTheme.icon(), open), false);
+
+            boolean hoveredPlus = isInside(mouseX, mouseY, plusX, by, RECENTER_SIZE, RECENTER_SIZE);
+            HudDraw.fillRounded(graphics, plusX, by, plusX + RECENTER_SIZE, by + RECENTER_SIZE, 2,
+                    UiMotion.fade(hoveredPlus ? UiTheme.buttonHover() : UiTheme.mapButton(), open));
+            int pw = font.width("+");
+            graphics.drawString(font, "+", plusX + (RECENTER_SIZE - pw) / 2,
+                    by + (RECENTER_SIZE - 8) / 2, UiMotion.fade(UiTheme.icon(), open), false);
+        }
+        boolean hoveredRecenter = isInside(mouseX, mouseY, bx, by, RECENTER_SIZE, RECENTER_SIZE);
         HudDraw.fillRounded(graphics, bx, by, bx + RECENTER_SIZE, by + RECENTER_SIZE, 2,
-                UiMotion.fade(UiTheme.mapButton(), open));
+                UiMotion.fade(hoveredRecenter ? UiTheme.buttonHover() : UiTheme.mapButton(), open));
         int iconColor = UiMotion.fade(UiTheme.icon(), open);
         graphics.fill(bx + 2, by + RECENTER_SIZE / 2, bx + RECENTER_SIZE - 2,
                 by + RECENTER_SIZE / 2 + 1, iconColor);
@@ -2128,34 +2174,6 @@ public final class DestinationScreen extends Screen {
         return rowY + Math.round((1.0F - fold) * controlsBlockHeight());
     }
 
-    /**
-     * Travel-mode row: one button per mode, the active one filled with the selection colour; all
-     * three shown because which one is on is the point of the row.
-     */
-    private void drawModeSelector(GuiGraphics graphics, int mouseX, int mouseY) {
-        int y = foldRowY(modeY);
-        graphics.drawString(font, modeCaption(), rowX,
-                y + (MODE_ROW_HEIGHT - 8) / 2,
-                UiMotion.fade(UiTheme.textMuted(), open * fold), false);
-
-        TravelMode active = Navigation.mode();
-        int x = modeButtonsX;
-        int slot = 0;
-        for (TravelMode mode : TravelMode.values()) {
-            // A segmented control is a row of chips like any other, so each of them is drawn as one:
-            // the only difference is that exactly one of them is always found to be on.
-            chipSlot = CHIP_MODE + slot;
-            control(graphics, mouseX, mouseY, x, y, modeButtonWidth, MODE_ROW_HEIGHT,
-                    mode.label(), mode == active);
-            slot++;
-            x += modeButtonWidth + gap;
-        }
-    }
-
-    private static String modeCaption() {
-        return Component.translatable("screen.howtogo.mode").getString();
-    }
-
     private static boolean samePlace(Destination a, Destination b) {
         return a != null && b != null && a.name().equals(b.name())
                 && a.x() == b.x() && a.z() == b.z();
@@ -2198,11 +2216,7 @@ public final class DestinationScreen extends Screen {
                     false);
             return;
         }
-        TravelMode active = Navigation.mode();
-        // The state line reads the same whether or not the plan worked, so a failed combination
-        // still says which one failed -- the reason below it is the router's own sentence.
-        graphics.drawString(font, Component.translatable("screen.howtogo.preview_state",
-                        active.label()).getString(),
+        graphics.drawString(font, font.plainSubstrByWidth(previewTarget.name(), rowW),
                 rowX, previewY, UiMotion.fade(UiTheme.textMuted(), open), false);
 
         boolean present = preview != null && preview.isPresent();
@@ -2423,7 +2437,6 @@ public final class DestinationScreen extends Screen {
     private String controlsSummaryText() {
         RoutePreferences preferences = RoutePreferenceStore.preferences();
         List<String> parts = new ArrayList<>();
-        parts.add(Navigation.mode().label());
         parts.add(preferences.metric().label());
         if (preferences.preferMajorRoads()) {
             parts.add(majorRoadsCaption());
@@ -2455,17 +2468,6 @@ public final class DestinationScreen extends Screen {
     private int preferenceButtonX(int index) {
         return rowX + Math.max(font.width(metricCaption()),
                 font.width(majorRoadsCaption())) + gap + index * (preferenceButtonWidth + gap);
-    }
-
-    private TravelMode modeAt(double mouseX, double mouseY) {
-        int x = modeButtonsX;
-        for (TravelMode mode : TravelMode.values()) {
-            if (isInside((int) mouseX, (int) mouseY, x, modeY, modeButtonWidth, MODE_ROW_HEIGHT)) {
-                return mode;
-            }
-            x += modeButtonWidth + gap;
-        }
-        return null;
     }
 
     /**
@@ -2583,6 +2585,53 @@ public final class DestinationScreen extends Screen {
                 y + (h - 8) / 2, UiMotion.fade(textColor, open), false);
     }
 
+    private void drawQueryModeChip(GuiGraphics graphics, int mouseX, int mouseY) {
+        AddressQueryMode mode = RoadConfig.addressQueryMode();
+        String label = Component.translatable("screen.howtogo.query_mode." + mode.id()).getString();
+        boolean hovered = queryModeAt(mouseX, mouseY);
+        chipSlot = CHIP_QUERY_MODE;
+        drawButton(graphics, queryModeX, searchY, QUERY_MODE_WIDTH, SEARCH_HEIGHT,
+                font.plainSubstrByWidth(label, QUERY_MODE_WIDTH - 4),
+                UiTheme.button(), UiTheme.buttonHover(), UiTheme.accent(), hovered);
+    }
+
+    private boolean queryModeAt(double mouseX, double mouseY) {
+        return isInside((int) mouseX, (int) mouseY, queryModeX, searchY, QUERY_MODE_WIDTH, SEARCH_HEIGHT);
+    }
+
+    private String mainMenuLabel() {
+        return Component.translatable("screen.howtogo.destinations.main_menu").getString();
+    }
+
+    private int mainMenuWidth() {
+        return Math.max(48, font.width(mainMenuLabel()) + 12);
+    }
+
+    private int mainMenuX() {
+        return panelX + panelW - PADDING - mainMenuWidth();
+    }
+
+    private int mainMenuY() {
+        return panelY + PADDING - 3;
+    }
+
+    private boolean mainMenuAt(double mouseX, double mouseY) {
+        return isInside((int) mouseX, (int) mouseY,
+                mainMenuX(), mainMenuY(), mainMenuWidth(), MAIN_BUTTON_HEIGHT);
+    }
+
+    private void drawMainMenuButton(GuiGraphics graphics, int mouseX, int mouseY) {
+        String label = mainMenuLabel();
+        int bx = mainMenuX();
+        int by = mainMenuY();
+        int bw = mainMenuWidth();
+        boolean hovered = mainMenuAt(mouseX, mouseY);
+        chipSlot = CHIP_MAIN_MENU;
+        drawButton(graphics, bx, by, bw, MAIN_BUTTON_HEIGHT,
+                font.plainSubstrByWidth(label, bw - 6),
+                UiTheme.button(), UiTheme.buttonHover(), UiTheme.onButton(), hovered);
+    }
+
     private static boolean isInside(int mouseX, int mouseY, int x, int y, int w) {
         return isInside(mouseX, mouseY, x, y, w, FOOTER_HEIGHT);
     }
@@ -2652,7 +2701,26 @@ public final class DestinationScreen extends Screen {
                 return true;
             }
         }
+        if (mainMenuAt(mouseX, mouseY)) {
+            Screens.set(parent instanceof MainScreen ? parent : new MainScreen());
+            return true;
+        }
+        if (queryModeAt(mouseX, mouseY)) {
+            AddressQueryMode next = RoadConfig.addressQueryMode().next();
+            RoadConfig.setAddressQueryMode(next);
+            RoadConfig.save();
+            applyFilter();
+            return true;
+        }
         if (insideMap(mouseX, mouseY)) {
+            if (insideZoomOut(mouseX, mouseY)) {
+                zoomBy(1.0 / 0.85);
+                return true;
+            }
+            if (insideZoomIn(mouseX, mouseY)) {
+                zoomBy(0.85);
+                return true;
+            }
             if (insideRecenter(mouseX, mouseY)) {
                 recenterOnPlayer();
                 return true;
@@ -2706,15 +2774,6 @@ public final class DestinationScreen extends Screen {
         }
 
         if (controlsExpanded) {
-            TravelMode clickedMode = modeAt(mouseX, mouseY);
-            if (clickedMode != null) {
-                // Switches the mode and re-plans the plans in one go, so the band and the map redraw
-                // with the routes the mode implies while the choice is still being made. The rows
-                // fold afterwards (see replanAndShowPlans) so the answer is not hidden by them.
-                Navigation.setMode(clickedMode);
-                replanAndShowPlans();
-                return true;
-            }
             if (metricAt(mouseX, mouseY)) {
                 RoutePreferenceStore.toggleMetric();
                 replanAndShowPlans();
@@ -2925,8 +2984,7 @@ public final class DestinationScreen extends Screen {
         }
         plans = Navigation.plans(previewTarget);
         preview = plans.isEmpty()
-                ? Navigation.preview(previewTarget, Navigation.mode(),
-                        RoutePreferenceStore.preferences())
+                ? Navigation.preview(previewTarget, RoutePreferenceStore.preferences())
                 : null;
     }
 
@@ -3024,16 +3082,7 @@ public final class DestinationScreen extends Screen {
     // Every use in this mod reads the vertical one, so only the signature and the super call differ.
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
         if (insideMap(mouseX, mouseY)) {
-            // Zoom about the centre, aimed rather than applied: the radius is chased by
-            // stepCamera, so a wheel notch is a movement instead of a cut. The centre is
-            // pinned to where it is so the travel is pure zoom.
-            double factor = scrollY > 0 ? 0.85 : 1.0 / 0.85;
-            targetViewRadius = Math.max(MIN_VIEW_RADIUS,
-                    Math.min(MAX_VIEW_RADIUS, targetViewRadius * factor));
-            targetCenterX = mapCenterX;
-            targetCenterZ = mapCenterZ;
-            momentumX = 0;
-            momentumZ = 0;
+            zoomBy(scrollY > 0 ? 0.85 : 1.0 / 0.85);
             return true;
         }
         if (mouseX < listPaneX || mouseX > listPaneX + listPaneW
@@ -3049,6 +3098,24 @@ public final class DestinationScreen extends Screen {
             scroll = Math.max(0, Math.min(maxScroll, scroll - (int) Math.signum(scrollY)));
         }
         return true;
+    }
+
+    private boolean insideZoomOut(double mouseX, double mouseY) {
+        if (mapW < RECENTER_SIZE * 3 + MAP_BUTTON_GAP * 2 + 8) {
+            return false;
+        }
+        int x = mapX + mapW - RECENTER_SIZE * 3 - MAP_BUTTON_GAP * 2 - 2;
+        return mouseX >= x && mouseX <= x + RECENTER_SIZE
+                && mouseY >= mapY + 2 && mouseY <= mapY + RECENTER_SIZE + 2;
+    }
+
+    private boolean insideZoomIn(double mouseX, double mouseY) {
+        if (mapW < RECENTER_SIZE * 3 + MAP_BUTTON_GAP * 2 + 8) {
+            return false;
+        }
+        int x = mapX + mapW - RECENTER_SIZE * 2 - MAP_BUTTON_GAP - 2;
+        return mouseX >= x && mouseX <= x + RECENTER_SIZE
+                && mouseY >= mapY + 2 && mouseY <= mapY + RECENTER_SIZE + 2;
     }
 
     private boolean insideRecenter(double mouseX, double mouseY) {

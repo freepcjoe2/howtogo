@@ -1,8 +1,18 @@
 package bili.dongsz.howtogo.client;
 
+import bili.dongsz.howtogo.RoadConfig;
 import bili.dongsz.howtogo.place.PlaceAddress;
+import bili.dongsz.howtogo.place.PlaceAddressRecord;
+import bili.dongsz.howtogo.place.PlaceDetails;
+import bili.dongsz.howtogo.place.PlaceSources;
+import bili.dongsz.howtogo.place.ResolvedPlaceAddress;
 import bili.dongsz.howtogo.road.RoadNetwork;
+import bili.dongsz.howtogo.road.RoadNode;
+import bili.dongsz.howtogo.route.Destination;
+import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
+
+import java.util.Locale;
 
 /**
  * The address line of a place card and of the edit dialog, with the cost of asking hidden behind one cache.
@@ -64,6 +74,78 @@ public final class PlaceAddressView {
     /** The whole read-only line for a block, ready to draw with drawString. */
     public static String line(int x, int z) {
         return line(addressAt(x, z));
+    }
+
+    /** Whether the active Minecraft UI language uses large-to-small CJK address ordering. */
+    public static boolean preferEasternLocale() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.getLanguageManager() == null) {
+            return false;
+        }
+        String code = mc.getLanguageManager().getSelected();
+        if (code == null) {
+            return false;
+        }
+        String low = code.toLowerCase(Locale.ROOT);
+        return low.startsWith("zh_") || low.startsWith("ja_") || low.startsWith("ko_");
+    }
+
+    /** Resolves a destination's full real-life address (divisions, nearest road, and per-POI overrides). */
+    public static ResolvedPlaceAddress resolve(Destination place) {
+        if (place == null) {
+            return ResolvedPlaceAddress.EMPTY;
+        }
+        PlaceDetails details = PlaceDetailStore.detailsOf(place);
+        PlaceAddressRecord nodeAddr = nodeAddressOf(place);
+        return ResolvedPlaceAddress.resolve(
+                RoadStore.get(), place.x(), place.z(), RADIUS, details.address(), nodeAddr);
+    }
+
+    /** Resolves an address at (x, z) using an explicit in-progress override (e.g. while editing). */
+    public static ResolvedPlaceAddress resolveAt(int x, int z, PlaceAddressRecord override) {
+        return ResolvedPlaceAddress.resolve(RoadStore.get(), x, z, RADIUS, override, null);
+    }
+
+    /** The formatted real-life address without the "Address: " prefix, or empty when none. */
+    public static String formatted(Destination place) {
+        ResolvedPlaceAddress resolved = resolve(place);
+        if (!resolved.hasStructuredFields()) {
+            return "";
+        }
+        return resolved.format(RoadConfig.addressFormatMode(), preferEasternLocale());
+    }
+
+    /** The full read-only address line for a destination (real-life formatted address or fallback). */
+    public static String line(Destination place) {
+        if (place == null) {
+            return translate(NO_ROAD_KEY);
+        }
+        ResolvedPlaceAddress resolved = resolve(place);
+        return line(resolved);
+    }
+
+    public static String line(ResolvedPlaceAddress resolved) {
+        if (resolved == null) {
+            return translate(NO_ROAD_KEY);
+        }
+        if (resolved.hasStructuredFields()) {
+            String text = resolved.format(RoadConfig.addressFormatMode(), preferEasternLocale());
+            return Component.translatable(LINE_KEY, text).getString();
+        }
+        return line(resolved.nearestRoad());
+    }
+
+    private static PlaceAddressRecord nodeAddressOf(Destination place) {
+        if (place == null || !PlaceSources.isManual(place.source()) || place.placeId() == null) {
+            return PlaceAddressRecord.EMPTY;
+        }
+        try {
+            int id = Integer.parseInt(place.placeId().trim());
+            RoadNode node = RoadStore.get().node(id);
+            return node == null ? PlaceAddressRecord.EMPTY : node.address();
+        } catch (NumberFormatException ignored) {
+            return PlaceAddressRecord.EMPTY;
+        }
     }
 
     /**

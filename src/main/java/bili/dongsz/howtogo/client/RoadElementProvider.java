@@ -111,6 +111,13 @@ public final class RoadElementProvider extends ElementRenderProvider<RoadElement
 
         // Overlays.
         MapPassReport.elements(roads, rails);
+        if (DivisionEditSession.isActive()) {
+            if (haveView) {
+                RoadElement.DIVISIONS.setOverlayAnchor(MapViewState.cameraX(), MapViewState.cameraZ());
+            }
+            buffer.add(RoadElement.DIVISIONS);
+        }
+
         if (haveView) {
             RoadElement.MARKS.setOverlayAnchor(MapViewState.cameraX(), MapViewState.cameraZ());
         }

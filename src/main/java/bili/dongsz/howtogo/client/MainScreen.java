@@ -12,8 +12,6 @@ import bili.dongsz.howtogo.road.RoadNetwork;
 import bili.dongsz.howtogo.road.RoadSegment;
 import bili.dongsz.howtogo.route.Destination;
 import bili.dongsz.howtogo.route.Route;
-import bili.dongsz.howtogo.route.TravelMode;
-import bili.dongsz.howtogo.webmap.WebMapService;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 // 1.21.6 replaced the GUI's PoseStack with JOML's 2D matrix stack.
@@ -53,10 +51,12 @@ public final class MainScreen extends Screen {
     private static final int MAP_SHARE = 52;
 
     /** Zoom range, in screen pixels per block. */
-    private static final double MIN_SCALE = 0.02;
-    private static final double MAX_SCALE = 4.0;
+    private static final double MIN_SCALE = 0.005;
+    private static final double MAX_SCALE = 8.0;
     private static final double DEFAULT_SCALE = 0.30;
     private static final double ZOOM_STEP = 1.15;
+    private static final int MAP_CONTROL_SIZE = 14;
+    private static final int MAP_CONTROL_GAP = 3;
 
     /**
      * How close two clicks on the same place must be to open the details; the usual desktop double-click window.
@@ -222,6 +222,7 @@ public final class MainScreen extends Screen {
     private int mapY;
     private int mapW;
     private int mapH;
+    private boolean mapExpanded;
 
     public MainScreen() {
         super(Component.translatable("screen.howtogo.main"));
@@ -235,10 +236,13 @@ public final class MainScreen extends Screen {
 
     @Override
     protected void init() {
-        // The panel: as wide as a map wants to be, within the window.
-        panelW = Mth.clamp(this.width - 16, MIN_PANEL_WIDTH, MAX_PANEL_WIDTH);
+        // The panel: scaled by gui_map_scale, clamped cleanly within the window.
+        double guiScale = RoadConfig.guiMapScale();
+        int scaledMaxW = (int) Math.round(MAX_PANEL_WIDTH * guiScale);
+        int scaledMaxH = (int) Math.round(MAX_PANEL_HEIGHT * guiScale);
+        panelW = Mth.clamp(this.width - 16, MIN_PANEL_WIDTH, Math.max(MIN_PANEL_WIDTH, scaledMaxW));
         panelW = Math.min(panelW, this.width - 16);
-        panelH = Mth.clamp(this.height - 16, MIN_PANEL_HEIGHT, MAX_PANEL_HEIGHT);
+        panelH = Mth.clamp(this.height - 16, MIN_PANEL_HEIGHT, Math.max(MIN_PANEL_HEIGHT, scaledMaxH));
         panelH = Math.min(panelH, this.height - 16);
         panelX = (this.width - panelW) / 2;
         panelY = (this.height - panelH) / 2;
@@ -246,15 +250,61 @@ public final class MainScreen extends Screen {
         mapX = panelX + PAD;
         mapW = panelW - PAD * 2;
         mapY = panelY + PAD + TITLE_HEIGHT + 2;
-        int rowsTop = panelY + panelH - PAD - BUTTON_HEIGHT * 2 - GAP;
-        int statusTop = mapY + 4;
-        // Five lines between the map and the buttons: mode, trip, totals, one notice
-        int mapBottom = rowsTop - LINE_HEIGHT * 5 - GAP;
-        mapH = Math.max(60, mapBottom - mapY);
-        if (mapH > (panelH * MAP_SHARE) / 100) {
-            mapH = (panelH * MAP_SHARE) / 100;
+
+        buttons.clear();
+        String settingsLabel = Component.translatable("screen.howtogo.main.settings").getString();
+        int settingsWidth = Math.max(52, this.font.width(settingsLabel) + 12);
+        int settingsX = panelX + panelW - PAD - settingsWidth;
+        buttons.add(new PanelButton(settingsX, panelY + PAD - 3,
+                settingsWidth, 14, Component.translatable("screen.howtogo.main.settings"),
+                PanelButton.Kind.NEUTRAL, this::openSettings));
+
+        String divisionsLabel = Component.translatable("screen.howtogo.main.divisions").getString();
+        int divisionsWidth = Math.max(54, this.font.width(divisionsLabel) + 12);
+        buttons.add(new PanelButton(settingsX - GAP - divisionsWidth, panelY + PAD - 3,
+                divisionsWidth, 14, Component.translatable("screen.howtogo.main.divisions"),
+                PanelButton.Kind.NEUTRAL, this::openDivisions));
+
+        if (mapExpanded) {
+            mapH = Math.max(80, panelY + panelH - PAD - mapY);
+            this.firstButtonY = panelY + panelH;
+            this.statusY = panelY + panelH;
+        } else {
+            int rowsTop = panelY + panelH - PAD - BUTTON_HEIGHT * 2 - GAP;
+            int mapBottom = rowsTop - LINE_HEIGHT * 4 - GAP;
+            mapH = Math.max(60, mapBottom - mapY);
+            if (mapH > (panelH * MAP_SHARE) / 100) {
+                mapH = (panelH * MAP_SHARE) / 100;
+            }
+            int statusTop = mapY + mapH + 4;
+
+            int inner = panelW - PAD * 2;
+            int row2Y = panelY + panelH - PAD - BUTTON_HEIGHT;
+            int row1Y = row2Y - BUTTON_HEIGHT - GAP;
+
+            int half = (inner - GAP) / 2;
+            buttons.add(new PanelButton(panelX + PAD, row1Y, half, BUTTON_HEIGHT,
+                    Component.translatable("screen.howtogo.main.destination"),
+                    PanelButton.Kind.PRIMARY, this::openDestination));
+            buttons.add(new PanelButton(panelX + PAD + half + GAP, row1Y, inner - half - GAP,
+                    BUTTON_HEIGHT, Component.translatable("screen.howtogo.main.stop"),
+                    PanelButton.Kind.NEUTRAL, this::stopNavigation));
+
+            int third = (inner - GAP * 2) / 3;
+            buttons.add(new PanelButton(panelX + PAD, row2Y, third, BUTTON_HEIGHT,
+                    Component.translatable("screen.howtogo.main.data"),
+                    PanelButton.Kind.NEUTRAL, this::openMapData));
+            buttons.add(new PanelButton(panelX + PAD + third + GAP, row2Y, third, BUTTON_HEIGHT,
+                    Component.translatable("screen.howtogo.main.selftest"),
+                    PanelButton.Kind.NEUTRAL, this::runSelfTest));
+            buttons.add(new PanelButton(panelX + PAD + (third + GAP) * 2, row2Y,
+                    inner - (third + GAP) * 2, BUTTON_HEIGHT,
+                    Component.translatable("gui.done"),
+                    PanelButton.Kind.NEUTRAL, this::onClose));
+
+            this.firstButtonY = row1Y;
+            this.statusY = Math.max(statusTop, row1Y - LINE_HEIGHT * 4 - 2);
         }
-        statusTop = mapY + mapH + 4;
 
         if (!viewInitialised) {
             viewInitialised = true;
@@ -269,47 +319,6 @@ public final class MainScreen extends Screen {
         momentumX = 0;
         momentumZ = 0;
         lastDragNanos = 0;
-
-        int inner = panelW - PAD * 2;
-        int row2Y = panelY + panelH - PAD - BUTTON_HEIGHT;
-        int row1Y = row2Y - BUTTON_HEIGHT - GAP;
-
-        buttons.clear();
-        int third = (inner - GAP * 2) / 3;
-        buttons.add(new PanelButton(panelX + PAD, row1Y, third, BUTTON_HEIGHT,
-                Component.translatable("screen.howtogo.main.destination"),
-                PanelButton.Kind.PRIMARY, this::openDestination));
-        buttons.add(new PanelButton(panelX + PAD + third + GAP, row1Y, third, BUTTON_HEIGHT,
-                Component.translatable("screen.howtogo.main.stop"),
-                PanelButton.Kind.NEUTRAL, this::stopNavigation));
-        buttons.add(new PanelButton(panelX + PAD + (third + GAP) * 2, row1Y, third, BUTTON_HEIGHT,
-                Component.translatable("screen.howtogo.main.mode"),
-                PanelButton.Kind.NEUTRAL, this::cycleMode));
-
-        int quarter = (inner - GAP * 3) / 4;
-        buttons.add(new PanelButton(panelX + PAD, row2Y, quarter, BUTTON_HEIGHT,
-                Component.translatable("screen.howtogo.main.data"),
-                PanelButton.Kind.NEUTRAL, this::openMapData));
-        buttons.add(new PanelButton(panelX + PAD + quarter + GAP, row2Y, quarter, BUTTON_HEIGHT,
-                Component.translatable("screen.howtogo.main.selftest"),
-                PanelButton.Kind.NEUTRAL, this::runSelfTest));
-        buttons.add(new PanelButton(panelX + PAD + (quarter + GAP) * 2, row2Y, quarter,
-                BUTTON_HEIGHT, Component.translatable("screen.howtogo.main.webmap"),
-                PanelButton.Kind.NEUTRAL, this::toggleWebMap));
-        buttons.add(new PanelButton(panelX + PAD + (quarter + GAP) * 3, row2Y, quarter,
-                BUTTON_HEIGHT, Component.translatable("gui.done"),
-                PanelButton.Kind.NEUTRAL, this::onClose));
-
-        // Settings on the title line rather than in a third button row: the panel height is shared
-        String settingsLabel = Component.translatable("screen.howtogo.main.settings").getString();
-        int settingsWidth = Math.max(52, this.font.width(settingsLabel) + 12);
-        buttons.add(new PanelButton(panelX + panelW - PAD - settingsWidth, panelY + PAD - 3,
-                settingsWidth, 14, Component.translatable("screen.howtogo.main.settings"),
-                PanelButton.Kind.NEUTRAL, this::openSettings));
-
-        // The status block sits between the map and the buttons; remember its top and the first
-        this.firstButtonY = row1Y;
-        this.statusY = Math.max(statusTop, row1Y - LINE_HEIGHT * 5 - 2);
     }
 
     /**
@@ -381,6 +390,10 @@ public final class MainScreen extends Screen {
         Screens.set(new SettingsScreen(this));
     }
 
+    private void openDivisions() {
+        Screens.set(new AdminDivisionScreen(this));
+    }
+
     private void stopNavigation() {
         Destination target = Navigation.target();
         if (target == null) {
@@ -391,27 +404,88 @@ public final class MainScreen extends Screen {
         notice(Component.translatable("screen.howtogo.main.stopped", target.name()).getString());
     }
 
-    private void cycleMode() {
-        Navigation.setMode(Navigation.mode().next());
-        notice(Component.translatable("screen.howtogo.main.mode_now",
-                Navigation.mode().label()).getString());
+    private void zoomAtCenter(double factor) {
+        double next = Mth.clamp(Math.exp(targetLogScale) * factor, MIN_SCALE, MAX_SCALE);
+        targetLogScale = Math.log(next);
+        momentumX = 0;
+        momentumZ = 0;
     }
 
-    private void toggleWebMap() {
-        if (WebMapService.running()) {
-            WebMapService.stop();
-            notice(Component.translatable("screen.howtogo.main.webmap_stopped").getString());
+    private void recenterOnPlayer() {
+        var player = Minecraft.getInstance().player;
+        if (player != null) {
+            targetX = player.getX();
+            targetZ = player.getZ();
+        }
+        targetLogScale = Math.log(DEFAULT_SCALE);
+        momentumX = 0;
+        momentumZ = 0;
+    }
+
+    private void toggleExpandMap() {
+        mapExpanded = !mapExpanded;
+        init();
+    }
+
+    private boolean canDrawMapControls() {
+        return mapW >= MAP_CONTROL_SIZE * 4 + MAP_CONTROL_GAP * 5 && mapH >= MAP_CONTROL_SIZE + 8;
+    }
+
+    private int mapControlX(int index) {
+        int totalW = MAP_CONTROL_SIZE * 4 + MAP_CONTROL_GAP * 3;
+        return mapX + mapW - 4 - totalW + index * (MAP_CONTROL_SIZE + MAP_CONTROL_GAP);
+    }
+
+    private int mapControlY() {
+        return mapY + 4;
+    }
+
+    private boolean handleMapControlClick(double mouseX, double mouseY) {
+        if (!canDrawMapControls()) {
+            return false;
+        }
+        int cy = mapControlY();
+        if (mouseY < cy || mouseY >= cy + MAP_CONTROL_SIZE) {
+            return false;
+        }
+        for (int i = 0; i < 4; i++) {
+            int cx = mapControlX(i);
+            if (mouseX >= cx && mouseX < cx + MAP_CONTROL_SIZE) {
+                switch (i) {
+                    case 0 -> zoomAtCenter(1.0 / ZOOM_STEP);
+                    case 1 -> zoomAtCenter(ZOOM_STEP);
+                    case 2 -> recenterOnPlayer();
+                    case 3 -> toggleExpandMap();
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void drawMapControls(GuiGraphics graphics, int mouseX, int mouseY) {
+        if (!canDrawMapControls()) {
             return;
         }
-        try {
-            String url = WebMapService.start();
-            // The same manual start as the command: open the page rather than leave a bare address
-            OsShell.openUrl(url);
-            // No notice for a successful start: the address line under the notices says the same
-        } catch (IOException | RuntimeException failed) {
-            HowToGo.LOGGER.warn("[HowToGo] webmap | could not start: {}", failed.toString());
-            notice(Component.translatable("screen.howtogo.main.webmap_failed",
-                    String.valueOf(failed.getMessage())).getString());
+        int cy = mapControlY();
+        String[] symbols = {"-", "+", "◎", mapExpanded ? "▣" : "□"};
+        int textY = cy + (MAP_CONTROL_SIZE - 8) / 2;
+        for (int i = 0; i < 4; i++) {
+            int cx = mapControlX(i);
+            boolean hovered = mouseX >= cx && mouseX < cx + MAP_CONTROL_SIZE
+                    && mouseY >= cy && mouseY < cy + MAP_CONTROL_SIZE;
+            HudDraw.fillRounded(graphics, cx, cy, cx + MAP_CONTROL_SIZE, cy + MAP_CONTROL_SIZE, 2,
+                    UiMotion.fade(hovered ? UiTheme.buttonHover() : UiTheme.mapButton(), open));
+            int sw = font.width(symbols[i]);
+            graphics.drawString(font, symbols[i], cx + (MAP_CONTROL_SIZE - sw) / 2, textY,
+                    UiMotion.fade(UiTheme.icon(), open), false);
+        }
+        String zoomText = Math.round((scale / DEFAULT_SCALE) * 100.0) + "%";
+        int zoomW = font.width(zoomText);
+        int zoomX = mapControlX(0) - MAP_CONTROL_GAP - zoomW - 2;
+        if (zoomX > mapX + 4) {
+            graphics.drawString(font, zoomText, zoomX, textY,
+                    UiMotion.fade(UiTheme.textMuted(), open), false);
         }
     }
 
@@ -614,6 +688,9 @@ public final class MainScreen extends Screen {
                 if (candidate.click(mouseX, mouseY)) {
                     return true;
                 }
+            }
+            if (handleMapControlClick(mouseX, mouseY)) {
+                return true;
             }
         }
         if (button == MouseButton.LEFT && insideMap(mouseX, mouseY)) {
@@ -841,6 +918,7 @@ public final class MainScreen extends Screen {
         // Shapes first, then every piece of text: a string flushes the vertex buffer this uses
         MapLabelPass mapLabels = drawMap(graphics);
         drawText(graphics, mapLabels, mouseX, mouseY);
+        drawMapControls(graphics, mouseX, mouseY);
         // The details card last and alone: it is an opaque sheet over the map's right edge
         drawDetailPanel(graphics, mouseX, mouseY);
         drawButtons(graphics, mouseX, mouseY);
@@ -1089,42 +1167,45 @@ public final class MainScreen extends Screen {
         graphics.drawString(font, this.title, panelX + PAD, panelY + PAD, titleInk, false);
 
         Destination target = Navigation.target();
-        int y = statusY;
-        graphics.drawString(font, Component.translatable("screen.howtogo.main.mode_now",
-                Navigation.mode().label()).getString(), panelX + PAD, y, textInk, false);
-        y += LINE_HEIGHT;
-        if (target != null) {
-            String line = Navigation.route().isPresent() && !Navigation.showArrival()
-                    ? Component.translatable("screen.howtogo.main.navigating",
-                            target.name(),
-                            Route.formatDistance(Navigation.remainingLength()),
-                            Route.formatDuration(Navigation.remainingSeconds())).getString()
-                    : Component.translatable("screen.howtogo.main.navigating_no_route",
-                            target.name()).getString();
-            graphics.drawString(font, font.plainSubstrByWidth(line, panelW - PAD * 2),
+        if (!mapExpanded) {
+            int y = statusY;
+            String tts = Component.translatable(
+                    bili.dongsz.howtogo.store.RoutePreferenceStore.voiceAnnouncements()
+                            ? "screen.howtogo.main.tts_on"
+                            : "screen.howtogo.main.tts_off").getString();
+            graphics.drawString(font, PlaceText.ellipsis(font, tts, panelW - PAD * 2),
                     panelX + PAD, y, textInk, false);
-        } else {
-            graphics.drawString(font, Component.translatable("screen.howtogo.main.idle").getString(),
-                    panelX + PAD, y, mutedInk, false);
-        }
-        y += LINE_HEIGHT;
-        graphics.drawString(font, Component.translatable("screen.howtogo.main.stats",
-                        RoadStore.get().segmentCount(),
-                        RailTrackStore.segments().size(),
-                        Destinations.places().size()).getString(),
-                panelX + PAD, y, mutedInk, false);
-
-        // The browser map's address has the last line of the status block to itself, and notices
-        String webmap = WebMapService.url();
-        int addressY = firstButtonY - 2 - LINE_HEIGHT;
-        int lastNoticeY = webmap != null ? addressY - LINE_HEIGHT : firstButtonY - 2 - LINE_HEIGHT;
-        for (String notice : notices) {
-            if (y + LINE_HEIGHT > lastNoticeY) {
-                break;
+            y += LINE_HEIGHT;
+            if (target != null) {
+                String line = Navigation.route().isPresent() && !Navigation.showArrival()
+                        ? Component.translatable("screen.howtogo.main.navigating",
+                                target.name(),
+                                Route.formatDistance(Navigation.remainingLength()),
+                                Route.formatDuration(Navigation.remainingSeconds())).getString()
+                        : Component.translatable("screen.howtogo.main.navigating_no_route",
+                                target.name()).getString();
+                graphics.drawString(font, font.plainSubstrByWidth(line, panelW - PAD * 2),
+                        panelX + PAD, y, textInk, false);
+            } else {
+                graphics.drawString(font, Component.translatable("screen.howtogo.main.idle").getString(),
+                        panelX + PAD, y, mutedInk, false);
             }
             y += LINE_HEIGHT;
-            graphics.drawString(font, font.plainSubstrByWidth(notice, panelW - PAD * 2),
-                    panelX + PAD, y, textInk, false);
+            graphics.drawString(font, Component.translatable("screen.howtogo.main.stats",
+                            RoadStore.get().segmentCount(),
+                            RailTrackStore.segments().size(),
+                            Destinations.places().size()).getString(),
+                    panelX + PAD, y, mutedInk, false);
+
+            int lastNoticeY = firstButtonY - 2 - LINE_HEIGHT;
+            for (String notice : notices) {
+                if (y + LINE_HEIGHT > lastNoticeY) {
+                    break;
+                }
+                y += LINE_HEIGHT;
+                graphics.drawString(font, font.plainSubstrByWidth(notice, panelW - PAD * 2),
+                        panelX + PAD, y, textInk, false);
+            }
         }
 
         // The map's two hints: what a drag does, and the one gesture that opens the details card.
@@ -1146,14 +1227,6 @@ public final class MainScreen extends Screen {
 
         // The road labels, in the same pass and against the same reserved boxes: places first
         drawRoadLabels(graphics, mapLabels.reserved());
-
-        // The browser map's address, on the line reserved for it between the notices
-        if (webmap != null) {
-            String line = Component.translatable("screen.howtogo.main.webmap_running", webmap)
-                    .getString();
-            graphics.drawString(font, font.plainSubstrByWidth(line, panelW - PAD * 2),
-                    panelX + PAD, addressY, mutedInk, false);
-        }
     }
 
 

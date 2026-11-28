@@ -1,7 +1,8 @@
 package bili.dongsz.howtogo.client;
 
 import bili.dongsz.howtogo.RoadConfig;
-import bili.dongsz.howtogo.route.TravelMode;
+import bili.dongsz.howtogo.place.AddressFormatMode;
+import bili.dongsz.howtogo.place.AddressQueryMode;
 import bili.dongsz.howtogo.store.RoutePreferenceStore;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -121,7 +122,8 @@ final class SettingsScreen extends Screen {
         List<MapDisplayMode> displayModes = List.of(MapDisplayMode.values());
         List<RoadLabelStyle> labelStyles = List.of(RoadLabelStyle.values());
         List<HudAnchor> anchors = List.of(HudAnchor.values());
-        List<TravelMode> travelModes = List.of(TravelMode.values());
+        List<AddressFormatMode> formatModes = List.of(AddressFormatMode.values());
+        List<AddressQueryMode> queryModes = List.of(AddressQueryMode.values());
 
         group("screen.howtogo.settings.group.appearance",
                 Row.choice("howtogo.configuration.ui_theme",
@@ -150,12 +152,19 @@ final class SettingsScreen extends Screen {
                 // player's categories.
                 Row.action("howtogo.configuration.road_categories",
                         "screen.howtogo.settings.road_categories.desc",
-                        () -> Screens.set(new RoadCategoryScreen(this))));
+                        () -> Screens.set(new RoadCategoryScreen(this))),
+                Row.number("howtogo.configuration.gui_map_scale",
+                        "screen.howtogo.settings.gui_map_scale.desc",
+                        RoadConfig::guiMapScale,
+                        RoadConfig::setGuiMapScale,
+                        0.7, 1.8, 0.1, 1.0, false));
 
         // The compact HUD card exists only while the map half is drawn on Xaero's Minimap, so its rows follow
         // the effective mode: choosing Xaero on an install that cannot provide it falls back to the HUD panel.
         BooleanSupplier xaeroMode = () -> NavMapMode.effective() == MapDisplayMode.XAERO_MINIMAP;
+        BooleanSupplier hudMode = () -> NavMapMode.effective() == MapDisplayMode.HUD;
         Component needsXaero = label("screen.howtogo.settings.needs_xaero");
+        Component needsHud = label("screen.howtogo.settings.needs_hud");
         group("screen.howtogo.settings.group.hud",
                 // First, because it decides what the group is about: the mod's own panel or Xaero's Minimap; the
                 // compact-card rows exist only for the second.
@@ -166,6 +175,18 @@ final class SettingsScreen extends Screen {
                         () -> displayModes.indexOf(RoadConfig.mapDisplayMode()),
                         index -> RoadConfig.setMapDisplayMode(displayModes.get(index)),
                         displayModes.indexOf(MapDisplayMode.defaultMode())),
+                Row.number("howtogo.configuration.hud_map_size",
+                        "screen.howtogo.settings.hud_map_size.desc",
+                        RoadConfig::hudMapSize,
+                        value -> RoadConfig.setHudMapSize((int) value),
+                        80, 240, 10, 120, true)
+                        .onlyWhen(hudMode, needsHud),
+                Row.number("howtogo.configuration.hud_map_zoom",
+                        "screen.howtogo.settings.hud_map_zoom.desc",
+                        RoadConfig::hudMapZoom,
+                        RoadConfig::setHudMapZoom,
+                        0.25, 4.0, 0.25, 1.0, false)
+                        .onlyWhen(hudMode, needsHud),
                 Row.choice("howtogo.configuration.compact_hud_anchor",
                         "screen.howtogo.settings.compact_hud_anchor.desc",
                         List.of(label("howtogo.configuration.compact_hud_anchor.top_left"),
@@ -189,19 +210,54 @@ final class SettingsScreen extends Screen {
                         -200, 200, 5, 0, true)
                         .onlyWhen(xaeroMode, needsXaero));
 
+        group("screen.howtogo.settings.group.voice",
+                Row.toggle("howtogo.configuration.voice_announcements",
+                        "screen.howtogo.settings.voice_announcements.desc",
+                        RoutePreferenceStore::voiceAnnouncements,
+                        on -> {
+                            RoutePreferenceStore.setVoiceAnnouncements(on);
+                            RoadConfig.setVoiceAnnouncements(on);
+                        }, false),
+                Row.toggle("howtogo.configuration.transit_board_only",
+                        "screen.howtogo.settings.transit_board_only.desc",
+                        RoutePreferenceStore::transitBoardOnly,
+                        on -> {
+                            RoutePreferenceStore.setTransitBoardOnly(on);
+                            RoadConfig.setTransitBoardOnly(on);
+                        }, true),
+                Row.toggle("howtogo.configuration.straight_announcements",
+                        "screen.howtogo.settings.straight_announcements.desc",
+                        RoutePreferenceStore::straightAnnouncements,
+                        on -> {
+                            RoutePreferenceStore.setStraightAnnouncements(on);
+                            RoadConfig.setStraightAnnouncements(on);
+                        }, true),
+                Row.action("screen.howtogo.settings.tts_test",
+                        "screen.howtogo.settings.tts_test.desc",
+                        this::testTts));
+
+        group("screen.howtogo.settings.group.address",
+                Row.choice("howtogo.configuration.address_format_mode",
+                        "screen.howtogo.settings.address_format_mode.desc",
+                        List.of(label("howtogo.configuration.address_format_mode.auto"),
+                                label("howtogo.configuration.address_format_mode.western"),
+                                label("howtogo.configuration.address_format_mode.eastern")),
+                        () -> formatModes.indexOf(RoadConfig.addressFormatMode()),
+                        index -> RoadConfig.setAddressFormatMode(formatModes.get(index)),
+                        formatModes.indexOf(AddressFormatMode.defaultMode())),
+                Row.choice("howtogo.configuration.address_query_mode",
+                        "screen.howtogo.settings.address_query_mode.desc",
+                        List.of(label("howtogo.configuration.address_query_mode.flexible"),
+                                label("howtogo.configuration.address_query_mode.comma"),
+                                label("howtogo.configuration.address_query_mode.hierarchy")),
+                        () -> queryModes.indexOf(RoadConfig.addressQueryMode()),
+                        index -> RoadConfig.setAddressQueryMode(queryModes.get(index)),
+                        queryModes.indexOf(AddressQueryMode.defaultMode())),
+                Row.action("howtogo.configuration.admin_divisions",
+                        "screen.howtogo.settings.admin_divisions.desc",
+                        () -> Screens.set(new AdminDivisionScreen(this))));
+
         group("screen.howtogo.settings.group.navigation",
-                Row.choice("howtogo.configuration.default_travel_mode",
-                        "screen.howtogo.settings.default_travel_mode.desc",
-                        List.of(travelModeLabel(TravelMode.WALK),
-                                travelModeLabel(TravelMode.TRANSIT)),
-                        () -> travelModes.indexOf(RoadConfig.defaultTravelMode() == null
-                                ? TravelMode.WALK : RoadConfig.defaultTravelMode()),
-                        index -> RoadConfig.setDefaultTravelMode(travelModes.get(index)),
-                        travelModes.indexOf(TravelMode.WALK)),
-                Row.toggle("howtogo.configuration.fall_back_to_walking_when_slower",
-                        "screen.howtogo.settings.fall_back_to_walking_when_slower.desc",
-                        RoadConfig::fallBackToWalkingWhenSlower,
-                        RoadConfig::setFallBackToWalkingWhenSlower, true),
                 Row.toggle("howtogo.configuration.transit_mixed",
                         "screen.howtogo.settings.transit_mixed.desc",
                         RoadConfig::transitMixed,
@@ -220,25 +276,13 @@ final class SettingsScreen extends Screen {
                         "screen.howtogo.settings.station_snap_blocks.desc",
                         RoadConfig::stationSnapBlocks,
                         RoadConfig::setStationSnapBlocks,
-                        1, 256, 4, 32, true),
-                // The only row here that does not write the config: the guidance reads it from the preference store,
-                // so writing the config would be a visible no-op on installs with a saved preference file.
-                Row.toggle("howtogo.configuration.straight_announcements",
-                        "screen.howtogo.settings.straight_announcements.desc",
-                        RoutePreferenceStore::straightAnnouncements,
-                        RoutePreferenceStore::setStraightAnnouncements, true));
+                        1, 256, 4, 32, true));
 
         group("screen.howtogo.settings.group.sources",
                 Row.toggle("howtogo.configuration.create_train_tracks",
                         "screen.howtogo.settings.create_train_tracks.desc",
                         RoadConfig::createTrainTracks,
                         RoadConfig::setCreateTrainTracks, true));
-
-        group("screen.howtogo.settings.group.webmap",
-                Row.toggle("howtogo.configuration.webmap_auto_start",
-                        "screen.howtogo.settings.webmap_auto_start.desc",
-                        RoadConfig::webMapAutoStart,
-                        RoadConfig::setWebMapAutoStart, false));
 
         group("screen.howtogo.settings.group.log",
                 Row.toggle("howtogo.configuration.log_info",
@@ -255,14 +299,6 @@ final class SettingsScreen extends Screen {
     private static Component label(String key) {
         return Component.translatable(key);
     }
-
-    private static Component travelModeLabel(TravelMode mode) {
-        return switch (mode) {
-            case WALK -> label("hud.howtogo.mode.walk");
-            case TRANSIT -> label("hud.howtogo.mode.transit");
-        };
-    }
-
 
     @Override
     protected void init() {
@@ -405,6 +441,14 @@ final class SettingsScreen extends Screen {
         RoadConfig.save();
         RoadConfig.applyRuntimeChanges();
         status = label("screen.howtogo.settings.saved");
+        statusUntil = System.currentTimeMillis() + STATUS_MILLIS;
+    }
+
+    private void testTts() {
+        boolean ok = Narration.testVoice();
+        status = label(ok
+                ? "screen.howtogo.settings.tts_test.ok"
+                : "screen.howtogo.settings.tts_test.unavailable");
         statusUntil = System.currentTimeMillis() + STATUS_MILLIS;
     }
 
@@ -894,10 +938,13 @@ final class SettingsScreen extends Screen {
 
         private String numberText() {
             double value = numberGetter.getAsDouble();
-            if (wholeNumbers || value == Math.rint(value)) {
+            if (wholeNumbers || Math.abs(value - Math.rint(value)) < 1.0E-6) {
                 return Long.toString(Math.round(value));
             }
-            return String.format(Locale.ROOT, "%.1f", value);
+            if (Math.abs(value * 10.0 - Math.rint(value * 10.0)) < 1.0E-6) {
+                return String.format(Locale.ROOT, "%.1f", value);
+            }
+            return String.format(Locale.ROOT, "%.2f", value);
         }
     }
 }

@@ -37,7 +37,6 @@ final class NavCompactHud {
     private static final int BAR_Y = 30;
     private static final int BAR_HEIGHT = 5;
     private static final int REMAINING_Y = 39;
-    private static final int FALLBACK_Y = 50;
     private static final int LINE_HEIGHT = 9;
     private static final int HINT_GAP = 2;
     private static final int HINT_LINE_HEIGHT = 11;
@@ -93,8 +92,7 @@ final class NavCompactHud {
 
         // Width first, because the narrator note is wrapped to it and the height follows from the rows
         // that exist: the cap applies to the card, so the text room is the cap less padding and gutter.
-        int modeWidth = font.width(readout.modeLabel());
-        int titleWidth = font.width(readout.headerLabel()) + TITLE_GAP + modeWidth;
+        int titleWidth = font.width(readout.headerLabel());
         int textWidth = Math.min(naturalTextWidth(font, readout), MAX_TEXT_WIDTH);
         int innerWidth = Math.min(MAX_WIDTH - PADDING * 2,
                 Math.max(titleWidth, READOUT_TEXT_X + textWidth));
@@ -106,14 +104,7 @@ final class NavCompactHud {
 
         // The two states that are not a live reading say one line beside the marker and no trip rows.
         boolean status = readout.arrived() || !readout.hasRoute();
-        int contentBottom;
-        if (status) {
-            contentBottom = ARROW_BOTTOM;
-        } else if (readout.fallbackHint() != null) {
-            contentBottom = FALLBACK_Y + LINE_HEIGHT;
-        } else {
-            contentBottom = REMAINING_Y + LINE_HEIGHT;
-        }
+        int contentBottom = status ? ARROW_BOTTOM : REMAINING_Y + LINE_HEIGHT;
         int hintTop = contentBottom + HINT_GAP;
         int bodyHeight = hintCount == 0
                 ? contentBottom
@@ -149,13 +140,8 @@ final class NavCompactHud {
         int innerX = cardX + PADDING;
         int innerY = cardY + PADDING;
 
-        // Title row: the destination on the left and the travel mode hard right in the accent colour --
-        // the pairing the panel puts on its header row.
-        int titleRoom = Math.max(0, innerWidth - modeWidth - TITLE_GAP);
-        graphics.drawString(font, font.plainSubstrByWidth(readout.headerLabel(), titleRoom),
+        graphics.drawString(font, font.plainSubstrByWidth(readout.headerLabel(), innerWidth),
                 innerX, innerY, UiMotion.fade(UiTheme.header(), open), false);
-        graphics.drawString(font, readout.modeLabel(), innerX + innerWidth - modeWidth, innerY,
-                UiMotion.fade(UiTheme.accent(), open), false);
 
         int bodyTop = innerY + TITLE_HEIGHT;
         if (status) {
@@ -221,14 +207,6 @@ final class NavCompactHud {
         int remainingColor = readout.offRoute() ? UiTheme.warn() : UiTheme.textSecondary();
         graphics.drawString(font, readout.remaining(), innerX, bodyTop + REMAINING_Y,
                 UiMotion.fade(remainingColor, open), false);
-
-        // Why this is a walking route when another mode is selected. Kept even though it is not a trip
-        // row: in this mode the card is the only readout left, so dropping it hides the explanation.
-        String fallback = readout.fallbackHint();
-        if (fallback != null) {
-            graphics.drawString(font, font.plainSubstrByWidth(fallback, innerWidth), innerX,
-                    bodyTop + FALLBACK_Y, UiMotion.fade(UiTheme.warn(), open), false);
-        }
     }
 
     /**

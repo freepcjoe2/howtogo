@@ -14,6 +14,7 @@ import java.util.List;
 public final class RoadElement {
 
     public enum Kind {
+        DIVISIONS,
         ROAD,
         MARKS,
         EDIT_UI,
@@ -37,6 +38,7 @@ public final class RoadElement {
         return new RoadElement(Kind.ROAD, segment);
     }
 
+    public static final RoadElement DIVISIONS = new RoadElement(Kind.DIVISIONS, null);
     public static final RoadElement MARKS = new RoadElement(Kind.MARKS, null);
     public static final RoadElement EDIT_UI = new RoadElement(Kind.EDIT_UI, null);
     public static final RoadElement ROUTE = new RoadElement(Kind.ROUTE, null);
@@ -74,6 +76,9 @@ public final class RoadElement {
      * Storey is the only depth cue a flat map has -- lower roads paint first.
      */
     private int drawOrder() {
+        if (kind == Kind.DIVISIONS) {
+            return Integer.MIN_VALUE;
+        }
         return kind == Kind.ROAD ? segment.layer() : Integer.MAX_VALUE;
     }
 

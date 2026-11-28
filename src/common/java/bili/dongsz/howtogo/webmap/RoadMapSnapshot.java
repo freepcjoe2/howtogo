@@ -1,5 +1,7 @@
 package bili.dongsz.howtogo.webmap;
 
+import bili.dongsz.howtogo.place.AdminDivision;
+import bili.dongsz.howtogo.place.AdminDivisionEditor;
 import bili.dongsz.howtogo.road.RoadClass;
 import bili.dongsz.howtogo.road.RoadCurve;
 import bili.dongsz.howtogo.road.RoadNetwork;
@@ -10,6 +12,7 @@ import com.google.gson.GsonBuilder;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -54,6 +57,37 @@ public final class RoadMapSnapshot {
                           String direction, String name, int[] points, double[] curve, String source) {
     }
 
+    /** Resolved structured and formatted address for a POI landmark. */
+    public record Address(String streetNumber, String street, String district, String city,
+                          String province, String region, String western, String eastern) {
+
+        public Address {
+            streetNumber = streetNumber == null ? "" : streetNumber;
+            street = street == null ? "" : street;
+            district = district == null ? "" : district;
+            city = city == null ? "" : city;
+            province = province == null ? "" : province;
+            region = region == null ? "" : region;
+            western = western == null ? "" : western;
+            eastern = eastern == null ? "" : eastern;
+        }
+    }
+
+    /** Flattened administrative division boundary (chunk keys and/or polygon vertices). */
+    public record Division(int id, String level, String levelId, String name, int parentId,
+                           String color, Bounds bounds, double area, int[] chunks, int[] points) {
+
+        public Division {
+            level = level == null || level.isBlank() ? "DISTRICT" : level;
+            levelId = levelId == null || levelId.isBlank() ? "district" : levelId;
+            name = name == null ? "" : name;
+            color = color == null || color.isBlank() ? "#3B82F6" : color;
+            bounds = bounds == null ? new Bounds(0, 0, 0, 0) : bounds;
+            chunks = chunks == null ? new int[0] : chunks.clone();
+            points = points == null ? new int[0] : points.clone();
+        }
+    }
+
     /**
      * One place, flattened for the page -- not a road, and not a graph vertex either.
      * id is the source-stable id (PlaceKeys.stableId) the /api/place endpoint is asked about; source is the id of the DestinationSource, so the page can badge it; kind is a PlaceKind name the marker's colour comes from.
@@ -62,7 +96,13 @@ public final class RoadMapSnapshot {
      */
     public record Place(String id, String name, int x, int y, int z, String kind, String source,
                         List<String> tags, boolean favorite, String description,
-                        boolean descriptionTruncated) {
+                        boolean descriptionTruncated, Address address) {
+
+        public Place(String id, String name, int x, int y, int z, String kind, String source,
+                     List<String> tags, boolean favorite, String description,
+                     boolean descriptionTruncated) {
+            this(id, name, x, y, z, kind, source, tags, favorite, description, descriptionTruncated, null);
+        }
 
         public Place {
             id = id == null ? "" : id;
@@ -111,6 +151,7 @@ public final class RoadMapSnapshot {
      * Places to mark, flattened from the destination sources on the game's thread. Never null; empty means the page falls back to marking the POI nodes it was sent.
      */
     private final List<Place> places;
+    private final List<Division> divisions;
     private final int[] layers;
     private final double lengthBlocks;
     private final boolean empty;
@@ -120,7 +161,8 @@ public final class RoadMapSnapshot {
     private final Map<RoadClass, Integer> classColours;
 
     private RoadMapSnapshot(String world, String dimension, String theme, Bounds bounds,
-                            List<Node> nodes, List<Segment> segments, List<Place> places, int[] layers,
+                            List<Node> nodes, List<Segment> segments, List<Place> places,
+                            List<Division> divisions, int[] layers,
                             double lengthBlocks, boolean empty,
                             Map<RoadClass, Integer> classColours) {
         this.world = world;
@@ -130,6 +172,7 @@ public final class RoadMapSnapshot {
         this.nodes = List.copyOf(nodes);
         this.segments = List.copyOf(segments);
         this.places = List.copyOf(places);
+        this.divisions = List.copyOf(divisions);
         this.layers = layers.clone();
         this.lengthBlocks = lengthBlocks;
         this.empty = empty;
@@ -264,7 +307,26 @@ public final class RoadMapSnapshot {
             maxZ = Math.max(maxZ, place.z());
         }
 
-        boolean nothing = nodes.isEmpty() && segments.isEmpty() && placeList.isEmpty();
+        List<AdminDivision> sortedDivisions = new ArrayList<>();
+        for (AdminDivision div : network.divisions()) {
+            if (div != null) {
+                sortedDivisions.add(div);
+            }
+        }
+        sortedDivisions.sort(Comparator.comparingInt(AdminDivision::id));
+        List<Division> divisions = new ArrayList<>(sortedDivisions.size());
+        for (AdminDivision div : sortedDivisions) {
+            Division flattened = flattenDivision(div);
+            divisions.add(flattened);
+            if (div.hasArea()) {
+                minX = Math.min(minX, div.minX());
+                maxX = Math.max(maxX, div.maxX());
+                minZ = Math.min(minZ, div.minZ());
+                maxZ = Math.max(maxZ, div.maxZ());
+            }
+        }
+
+        boolean nothing = nodes.isEmpty() && segments.isEmpty() && placeList.isEmpty() && divisions.isEmpty();
         Bounds bounds = nothing
                 ? new Bounds(0, 0, 0, 0)
                 : new Bounds(minX, minZ, maxX, maxZ);
@@ -275,7 +337,35 @@ public final class RoadMapSnapshot {
         }
         return new RoadMapSnapshot(world == null ? "" : world,
                 dimension == null || dimension.isBlank() ? "unknown" : dimension,
-                theme, bounds, nodes, segments, placeList, layerArray, length, nothing, colours);
+                theme, bounds, nodes, segments, placeList, divisions, layerArray, length, nothing, colours);
+    }
+
+    private static Division flattenDivision(AdminDivision div) {
+        int[] flatChunks = new int[div.chunkCount() * 2];
+        int ci = 0;
+        for (long key : div.chunks()) {
+            flatChunks[ci++] = AdminDivision.chunkX(key);
+            flatChunks[ci++] = AdminDivision.chunkZ(key);
+        }
+        int vCount = div.vertexCount();
+        int[] flatPoints = new int[vCount * 2];
+        int[] xs = div.xs();
+        int[] zs = div.zs();
+        for (int i = 0; i < vCount; i++) {
+            flatPoints[i * 2] = xs[i];
+            flatPoints[i * 2 + 1] = zs[i];
+        }
+        return new Division(
+                div.id(),
+                div.level().name(),
+                div.level().id(),
+                div.name(),
+                div.parentId(),
+                hex(AdminDivisionEditor.colorRgbFor(div.id())),
+                new Bounds(div.minX(), div.minZ(), div.maxX(), div.maxZ()),
+                div.area(),
+                flatChunks,
+                flatPoints);
     }
 
     /**
@@ -343,8 +433,8 @@ public final class RoadMapSnapshot {
                                        Map<RoadClass, Integer> classColours, String theme) {
         return new RoadMapSnapshot(world == null ? "" : world,
                 dimension == null || dimension.isBlank() ? "unknown" : dimension,
-                theme, new Bounds(0, 0, 0, 0), List.of(), List.of(), List.of(), new int[0], 0.0, true,
-                classColours == null ? Map.of() : classColours);
+                theme, new Bounds(0, 0, 0, 0), List.of(), List.of(), List.of(), List.of(),
+                new int[0], 0.0, true, classColours == null ? Map.of() : classColours);
     }
 
     public String world() {
@@ -381,6 +471,10 @@ public final class RoadMapSnapshot {
         return places;
     }
 
+    public List<Division> divisions() {
+        return divisions;
+    }
+
     public int nodeCount() {
         return nodes.size();
     }
@@ -391,6 +485,10 @@ public final class RoadMapSnapshot {
 
     public int placeCount() {
         return places.size();
+    }
+
+    public int divisionCount() {
+        return divisions.size();
     }
 
     /** Every storey any road is on, ascending, for the page's layer switches. */
@@ -505,13 +603,78 @@ public final class RoadMapSnapshot {
             entry.put("favorite", place.favorite());
             entry.put("description", place.description());
             entry.put("descriptionTruncated", place.descriptionTruncated());
+            if (place.address() != null) {
+                Address addr = place.address();
+                Map<String, Object> addrMap = new LinkedHashMap<>();
+                if (!addr.streetNumber().isEmpty()) {
+                    addrMap.put("streetNumber", addr.streetNumber());
+                }
+                if (!addr.street().isEmpty()) {
+                    addrMap.put("street", addr.street());
+                }
+                if (!addr.district().isEmpty()) {
+                    addrMap.put("district", addr.district());
+                }
+                if (!addr.city().isEmpty()) {
+                    addrMap.put("city", addr.city());
+                }
+                if (!addr.province().isEmpty()) {
+                    addrMap.put("province", addr.province());
+                }
+                if (!addr.region().isEmpty()) {
+                    addrMap.put("region", addr.region());
+                }
+                if (!addr.western().isEmpty()) {
+                    addrMap.put("western", addr.western());
+                }
+                if (!addr.eastern().isEmpty()) {
+                    addrMap.put("eastern", addr.eastern());
+                }
+                if (!addrMap.isEmpty()) {
+                    entry.put("address", addrMap);
+                }
+            }
             placeList.add(entry);
         }
         root.put("places", placeList);
 
+        List<Map<String, Object>> divisionList = new ArrayList<>(divisions.size());
+        for (Division div : divisions) {
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("id", div.id());
+            entry.put("level", div.level());
+            entry.put("levelId", div.levelId());
+            entry.put("name", div.name());
+            entry.put("parentId", div.parentId());
+            entry.put("color", div.color());
+            Map<String, Object> divBounds = new LinkedHashMap<>();
+            divBounds.put("minX", div.bounds().minX());
+            divBounds.put("minZ", div.bounds().minZ());
+            divBounds.put("maxX", div.bounds().maxX());
+            divBounds.put("maxZ", div.bounds().maxZ());
+            entry.put("bounds", divBounds);
+            entry.put("area", div.area());
+            int[] flatChunks = div.chunks();
+            List<int[]> chunks = new ArrayList<>(flatChunks.length / 2);
+            for (int i = 0; i + 1 < flatChunks.length; i += 2) {
+                chunks.add(new int[]{flatChunks[i], flatChunks[i + 1]});
+            }
+            entry.put("chunks", chunks);
+            int[] flatPts = div.points();
+            List<int[]> points = new ArrayList<>(flatPts.length / 2);
+            for (int i = 0; i + 1 < flatPts.length; i += 2) {
+                points.add(new int[]{flatPts[i], flatPts[i + 1]});
+            }
+            entry.put("points", points);
+            divisionList.add(entry);
+        }
+        root.put("divisions", divisionList);
+
         Map<String, Object> stats = new LinkedHashMap<>();
         stats.put("nodes", nodes.size());
         stats.put("segments", segments.size());
+        stats.put("places", places.size());
+        stats.put("divisions", divisions.size());
         stats.put("lengthBlocks", lengthBlocks);
         List<Integer> layerList = new ArrayList<>(layers.length);
         for (int layer : layers) {

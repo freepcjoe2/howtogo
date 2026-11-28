@@ -1,5 +1,7 @@
 package bili.dongsz.howtogo.road;
 
+import bili.dongsz.howtogo.place.PlaceAddressRecord;
+
 /** A graph vertex: a road junction/endpoint, or a named point of interest. */
 public final class RoadNode {
 
@@ -18,6 +20,9 @@ public final class RoadNode {
 
     /** Place kind of a POI node; defaults to PLACE so old files stay valid. */
     private PlaceKind placeKind = PlaceKind.PLACE;
+
+    /** Optional real-life address fields/overrides for a POI node. */
+    private PlaceAddressRecord address = PlaceAddressRecord.EMPTY;
 
     public RoadNode(int id, int x, int y, int z, Type type, String name) {
         this.id = id;
@@ -68,6 +73,14 @@ public final class RoadNode {
         this.placeKind = placeKind == null ? PlaceKind.PLACE : placeKind;
     }
 
+    public PlaceAddressRecord address() {
+        return address;
+    }
+
+    public void setAddress(PlaceAddressRecord address) {
+        this.address = address == null ? PlaceAddressRecord.EMPTY : address.normalize();
+    }
+
     public void moveTo(int x, int y, int z) {
         this.x = x;
         this.y = y;
@@ -78,6 +91,7 @@ public final class RoadNode {
     public RoadNode copy() {
         RoadNode copy = new RoadNode(id, x, y, z, type, name);
         copy.setPlaceKind(placeKind);
+        copy.setAddress(address);
         return copy;
     }
 

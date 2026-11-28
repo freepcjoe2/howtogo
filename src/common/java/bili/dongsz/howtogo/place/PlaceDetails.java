@@ -32,31 +32,39 @@ public final class PlaceDetails {
     public static final String EMPTY_CATEGORY = "";
 
     /** Nothing written yet; what a place with no detail record reads back as. */
-    public static final PlaceDetails EMPTY = new PlaceDetails("", List.of(), EMPTY_CATEGORY, false, 0L);
+    public static final PlaceDetails EMPTY = new PlaceDetails(
+            "", List.of(), EMPTY_CATEGORY, false, 0L, PlaceAddressRecord.EMPTY);
 
     private final String description;
     private final List<String> tags;
     private final String category;
     private final boolean favorite;
     private final long updatedAt;
+    private final PlaceAddressRecord address;
 
     /**
-     * A detail with every field, including category.
+     * A detail with every field, including category and optional real-life address.
      * Stores values as given -- normalize() trims and shortens -- except null, which becomes the empty
-     * string because every reader would otherwise have to defend against it.
+     * string/record because every reader would otherwise have to defend against it.
      */
     public PlaceDetails(String description, List<String> tags, String category, boolean favorite,
-                        long updatedAt) {
+                        long updatedAt, PlaceAddressRecord address) {
         this.description = description == null ? "" : description;
         this.tags = tags == null ? List.of() : List.copyOf(tags);
         this.category = category == null ? EMPTY_CATEGORY : category;
         this.favorite = favorite;
         this.updatedAt = updatedAt;
+        this.address = address == null ? PlaceAddressRecord.EMPTY : address;
+    }
+
+    public PlaceDetails(String description, List<String> tags, String category, boolean favorite,
+                        long updatedAt) {
+        this(description, tags, category, favorite, updatedAt, PlaceAddressRecord.EMPTY);
     }
 
     /** The four-argument form, kept for callers written before places had a category -- an empty one. */
     public PlaceDetails(String description, List<String> tags, boolean favorite, long updatedAt) {
-        this(description, tags, EMPTY_CATEGORY, favorite, updatedAt);
+        this(description, tags, EMPTY_CATEGORY, favorite, updatedAt, PlaceAddressRecord.EMPTY);
     }
 
     /** A detail with the content given and no modification time yet; the store stamps it on save. */
@@ -99,21 +107,26 @@ public final class PlaceDetails {
         return updatedAt;
     }
 
+    public PlaceAddressRecord address() {
+        return address;
+    }
+
     /**
-     * Whether there is nothing to store: no description, tags, category and not a favourite.
+     * Whether there is nothing to store: no description, tags, category, address and not a favourite.
      * The store deletes such a record, so "clear everything" equals "never wrote anything". The category
      * counts, or a type-only record would be written and deleted on the next read.
      */
     public boolean isEmpty() {
-        return description.isBlank() && tags.isEmpty() && category.isBlank() && !favorite;
+        return description.isBlank() && tags.isEmpty() && category.isBlank()
+                && !favorite && address.isEmpty();
     }
 
     public PlaceDetails withDescription(String text) {
-        return new PlaceDetails(text, tags, category, favorite, updatedAt);
+        return new PlaceDetails(text, tags, category, favorite, updatedAt, address);
     }
 
     public PlaceDetails withTags(List<String> newTags) {
-        return new PlaceDetails(description, newTags, category, favorite, updatedAt);
+        return new PlaceDetails(description, newTags, category, favorite, updatedAt, address);
     }
 
     /**
@@ -121,15 +134,19 @@ public final class PlaceDetails {
      * normalize().
      */
     public PlaceDetails withCategory(String text) {
-        return new PlaceDetails(description, tags, text, favorite, updatedAt);
+        return new PlaceDetails(description, tags, text, favorite, updatedAt, address);
     }
 
     public PlaceDetails withFavorite(boolean favoured) {
-        return new PlaceDetails(description, tags, category, favoured, updatedAt);
+        return new PlaceDetails(description, tags, category, favoured, updatedAt, address);
     }
 
     public PlaceDetails withUpdatedAt(long millis) {
-        return new PlaceDetails(description, tags, category, favorite, millis);
+        return new PlaceDetails(description, tags, category, favorite, millis, address);
+    }
+
+    public PlaceDetails withAddress(PlaceAddressRecord newAddress) {
+        return new PlaceDetails(description, tags, category, favorite, updatedAt, newAddress);
     }
 
     /**
@@ -164,7 +181,8 @@ public final class PlaceDetails {
         // A category is one short label: trimmed and cut to MAX_TAG_LENGTH; whitespace-only is absent.
         // Truncated rather than refused, so a hand-edited file still reads.
         String cleanCategory = truncate(category.strip(), MAX_TAG_LENGTH);
-        return new PlaceDetails(text, List.copyOf(clean), cleanCategory, favorite, updatedAt);
+        return new PlaceDetails(text, List.copyOf(clean), cleanCategory, favorite, updatedAt,
+                address.normalize());
     }
 
     /**
@@ -230,7 +248,7 @@ public final class PlaceDetails {
         }
         return favorite == that.favorite && updatedAt == that.updatedAt
                 && description.equals(that.description) && tags.equals(that.tags)
-                && category.equals(that.category);
+                && category.equals(that.category) && address.equals(that.address);
     }
 
     @Override
@@ -240,6 +258,7 @@ public final class PlaceDetails {
         result = 31 * result + category.hashCode();
         result = 31 * result + Boolean.hashCode(favorite);
         result = 31 * result + Long.hashCode(updatedAt);
+        result = 31 * result + address.hashCode();
         return result;
     }
 
@@ -247,6 +266,6 @@ public final class PlaceDetails {
     public String toString() {
         return "PlaceDetails[description=" + lengthInCodePoints(description) + "cp, tags=" + tags
                 + ", category=" + (category.isEmpty() ? "-" : category)
-                + ", favorite=" + favorite + "]";
+                + ", favorite=" + favorite + ", address=" + address + "]";
     }
 }

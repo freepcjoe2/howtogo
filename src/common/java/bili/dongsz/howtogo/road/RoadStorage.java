@@ -1,6 +1,8 @@
 package bili.dongsz.howtogo.road;
 
 import bili.dongsz.howtogo.HowToGo;
+import bili.dongsz.howtogo.place.AdminDivision;
+import bili.dongsz.howtogo.place.PlaceAddressRecord;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonSyntaxException;
@@ -99,6 +101,12 @@ public final class RoadStorage {
                 RoadNode node = new RoadNode(n.id, n.x, n.y, n.z, parseType(n.type), n.name);
                 // Absent in files written before place kinds existed, and reads back as PLACE. Whether a node is a place at all is its type, not this field.
                 node.setPlaceKind(PlaceKind.byId(n.placeKind));
+                if (n.address != null) {
+                    node.setAddress(PlaceAddressRecord.of(
+                            n.address.streetNumber, n.address.street,
+                            n.address.district, n.address.city,
+                            n.address.province, n.address.region));
+                }
                 network.putNode(node);
             }
         }
@@ -113,6 +121,33 @@ public final class RoadStorage {
                     continue;
                 }
                 network.putSegment(toSegment(s));
+            }
+        }
+        if (dto.divisions != null) {
+            for (DivisionDto d : dto.divisions) {
+                if (d == null || d.id <= 0 || d.name == null || d.name.isBlank()) {
+                    rejected++;
+                    continue;
+                }
+                if (network.division(d.id) != null) {
+                    duplicates++;
+                    continue;
+                }
+                AdminDivision.Level level = AdminDivision.Level.byId(d.level);
+                if (level == null) {
+                    level = AdminDivision.Level.DISTRICT;
+                }
+                int parentId = d.parentId != null && d.parentId > 0 ? d.parentId : 0;
+                int[] xs = d.xs != null ? d.xs : new int[0];
+                int[] zs = d.zs != null ? d.zs : new int[0];
+                List<Long> chunkKeys = null;
+                if (d.chunks != null && d.chunks.length >= 2) {
+                    chunkKeys = new ArrayList<>(d.chunks.length / 2);
+                    for (int i = 0; i + 1 < d.chunks.length; i += 2) {
+                        chunkKeys.add(AdminDivision.chunkKey(d.chunks[i], d.chunks[i + 1]));
+                    }
+                }
+                network.putDivision(new AdminDivision(d.id, level, d.name, parentId, xs, zs, chunkKeys));
             }
         }
         if (rejected > 0 || duplicates > 0) {
@@ -165,6 +200,9 @@ public final class RoadStorage {
             n.type = node.type().name();
             n.name = node.name();
             n.placeKind = node.placeKind().name();
+            if (!node.address().isEmpty()) {
+                n.address = toAddressDto(node.address());
+            }
             dto.nodes.add(n);
         }
         for (RoadSegment segment : network.segments()) {
@@ -199,7 +237,54 @@ public final class RoadStorage {
             }
             dto.segments.add(s);
         }
+        if (network.divisionCount() > 0) {
+            dto.divisions = new ArrayList<>(network.divisionCount());
+            for (AdminDivision division : network.divisions()) {
+                DivisionDto d = new DivisionDto();
+                d.id = division.id();
+                d.level = division.level().name();
+                d.name = division.name();
+                if (division.hasParent()) {
+                    d.parentId = division.parentId();
+                }
+                d.xs = division.xs();
+                d.zs = division.zs();
+                if (division.hasChunks()) {
+                    int[] encoded = new int[division.chunkCount() * 2];
+                    int idx = 0;
+                    for (long key : division.chunks()) {
+                        encoded[idx++] = AdminDivision.chunkX(key);
+                        encoded[idx++] = AdminDivision.chunkZ(key);
+                    }
+                    d.chunks = encoded;
+                }
+                dto.divisions.add(d);
+            }
+        }
         return dto;
+    }
+
+    private static AddressDto toAddressDto(PlaceAddressRecord addr) {
+        AddressDto out = new AddressDto();
+        if (!addr.streetNumber().isBlank()) {
+            out.streetNumber = addr.streetNumber();
+        }
+        if (!addr.street().isBlank()) {
+            out.street = addr.street();
+        }
+        if (!addr.district().isBlank()) {
+            out.district = addr.district();
+        }
+        if (!addr.city().isBlank()) {
+            out.city = addr.city();
+        }
+        if (!addr.province().isBlank()) {
+            out.province = addr.province();
+        }
+        if (!addr.region().isBlank()) {
+            out.region = addr.region();
+        }
+        return out;
     }
 
     public static boolean save(Path file, RoadNetwork network) {
@@ -343,6 +428,7 @@ public final class RoadStorage {
         int version;
         List<NodeDto> nodes;
         List<SegmentDto> segments;
+        List<DivisionDto> divisions;
     }
 
     private static final class NodeDto {
@@ -354,6 +440,26 @@ public final class RoadStorage {
         String name;
         /** Added after the first release; written always, read tolerantly -- older files leave it null. */
         String placeKind;
+        AddressDto address;
+    }
+
+    private static final class AddressDto {
+        String streetNumber;
+        String street;
+        String district;
+        String city;
+        String province;
+        String region;
+    }
+
+    private static final class DivisionDto {
+        int id;
+        String level;
+        String name;
+        Integer parentId;
+        int[] xs;
+        int[] zs;
+        int[] chunks;
     }
 
     private static final class SegmentDto {

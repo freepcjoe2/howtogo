@@ -1,9 +1,13 @@
 package bili.dongsz.howtogo.client;
 
 import bili.dongsz.howtogo.RoadConfig;
+import bili.dongsz.howtogo.place.PlaceAddressRecord;
 import bili.dongsz.howtogo.place.PlaceDetails;
 import bili.dongsz.howtogo.place.PlaceSections;
+import bili.dongsz.howtogo.place.PlaceSources;
+import bili.dongsz.howtogo.place.ResolvedPlaceAddress;
 import bili.dongsz.howtogo.road.PlaceKind;
+import bili.dongsz.howtogo.road.RoadNode;
 import bili.dongsz.howtogo.route.Destination;
 import bili.dongsz.howtogo.transit.TransitLine;
 import com.mojang.blaze3d.platform.InputConstants;
@@ -85,6 +89,9 @@ public final class PlaceDetailScreen extends Screen implements ParentBackdrop {
     private static final int DESCRIPTION_CRAMPED_HEIGHT = 20;
     private static final int DESCRIPTION_MAX_HEIGHT = 90;
     private static final int TAG_FIELD_HEIGHT = 16;
+    private static final int ADDR_FIELD_HEIGHT = 15;
+    private static final int ADDR_ROW_GAP = 3;
+    private static final int ADDR_TOGGLE_HEIGHT = 14;
     private static final int TOGGLE_HEIGHT = 16;
     private static final int ADDRESS_HEIGHT = 10;
     /**
@@ -130,6 +137,25 @@ public final class PlaceDetailScreen extends Screen implements ParentBackdrop {
     /** The type as it stood when the dialog opened, carried across a resize. */
     private String categoryText;
 
+    private EditBox streetNumberField;
+    private EditBox streetField;
+    private EditBox districtField;
+    private EditBox cityField;
+    private EditBox provinceField;
+    private EditBox regionField;
+
+    private String streetNumberText;
+    private String streetText;
+    private String districtText;
+    private String cityText;
+    private String provinceText;
+    private String regionText;
+
+    private boolean addressExpanded;
+    private boolean addressExpandedInitialized;
+    private PanelButton addressToggleButton;
+    private PanelButton addressAutoButton;
+
     private Component error;
 
     /** Done and cancel, built in init() and drawn and hit-tested by hand. */
@@ -152,6 +178,10 @@ public final class PlaceDetailScreen extends Screen implements ParentBackdrop {
     private int titleY;
     private int sourceY;
     private int addressY;
+    private int addressToggleY;
+    private int addrRow1Y;
+    private int addrRow2Y;
+    private int addrRow3Y;
     private int linesY;
     private int categoryCaptionY;
     private int categoryY;
@@ -177,6 +207,13 @@ public final class PlaceDetailScreen extends Screen implements ParentBackdrop {
         this.favorite = start.favorite();
         this.tagsText = joinTags(start.tags());
         this.categoryText = start.category();
+        PlaceAddressRecord addr = start.address();
+        this.streetNumberText = addr.streetNumber();
+        this.streetText = addr.street();
+        this.districtText = addr.district();
+        this.cityText = addr.city();
+        this.provinceText = addr.province();
+        this.regionText = addr.region();
     }
 
     public static void openForStore(Screen parent, Destination place) {
@@ -184,8 +221,29 @@ public final class PlaceDetailScreen extends Screen implements ParentBackdrop {
             return;
         }
         PlaceDetails initial = PlaceDetailStore.detailsOf(place);
-        Screens.set(new PlaceDetailScreen(parent, place, initial,
-                details -> PlaceDetailStore.put(place, details), false));
+        RoadNode manualNode = manualNodeOf(place);
+        if (manualNode != null && !manualNode.address().isEmpty()) {
+            initial = initial.withAddress(initial.address().mergeOver(manualNode.address()));
+        }
+        Screens.set(new PlaceDetailScreen(parent, place, initial, details -> {
+            PlaceDetailStore.put(place, details);
+            RoadNode liveNode = manualNodeOf(place);
+            if (liveNode != null && !liveNode.address().equals(details.address())) {
+                liveNode.setAddress(details.address());
+                RoadStore.markDirty();
+            }
+        }, false));
+    }
+
+    private static RoadNode manualNodeOf(Destination place) {
+        if (place == null || !PlaceSources.isManual(place.source()) || place.placeId() == null) {
+            return null;
+        }
+        try {
+            return RoadStore.get().node(Integer.parseInt(place.placeId().trim()));
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
     }
 
     /**
@@ -207,15 +265,18 @@ public final class PlaceDetailScreen extends Screen implements ParentBackdrop {
 
     @Override
     protected void init() {
+        liftAddressDrafts();
         cardW = Math.min(CARD_MAX_WIDTH, Math.max(CARD_MIN_WIDTH, width - 16));
         contentW = cardW - PAD * 2;
 
         boolean showsLines = showsLines();
         boolean showsType = showsType();
+        int addressFieldsBlock = ADDR_FIELD_HEIGHT * 3 + ADDR_ROW_GAP * 2 + GAP;
 
-        int fixed = PAD + TITLE_HEIGHT + 2
+        int baseFixed = PAD + TITLE_HEIGHT + 2
                 + SOURCE_HEIGHT + GAP
-                + ADDRESS_HEIGHT + GAP
+                + ADDRESS_HEIGHT + 3
+                + ADDR_TOGGLE_HEIGHT + GAP
                 + (showsLines ? ADDRESS_HEIGHT + GAP : 0)
                 + (showsType ? CAPTION_HEIGHT + 2 + TAG_FIELD_HEIGHT + GAP : 0)
                 + CAPTION_HEIGHT + 2
@@ -225,6 +286,13 @@ public final class PlaceDetailScreen extends Screen implements ParentBackdrop {
                 + TOGGLE_HEIGHT + GAP
                 + ERROR_HEIGHT + GAP
                 + BUTTON_HEIGHT + PAD;
+
+        if (!addressExpandedInitialized) {
+            addressExpandedInitialized = true;
+            addressExpanded = (height - 16 - baseFixed - addressFieldsBlock) >= DESCRIPTION_MIN_HEIGHT;
+        }
+
+        int fixed = baseFixed + (addressExpanded ? addressFieldsBlock : 0);
         int spare = height - 16 - fixed;
         descriptionH = Mth.clamp(spare, DESCRIPTION_MIN_HEIGHT, DESCRIPTION_MAX_HEIGHT);
         if (descriptionH > spare) {
@@ -241,7 +309,15 @@ public final class PlaceDetailScreen extends Screen implements ParentBackdrop {
         sourceY = cursorY;
         cursorY += SOURCE_HEIGHT + GAP;
         addressY = cursorY;
-        cursorY += ADDRESS_HEIGHT + GAP;
+        cursorY += ADDRESS_HEIGHT + 3;
+        addressToggleY = cursorY;
+        cursorY += ADDR_TOGGLE_HEIGHT + GAP;
+        if (addressExpanded) {
+            addrRow1Y = cursorY;
+            addrRow2Y = addrRow1Y + ADDR_FIELD_HEIGHT + ADDR_ROW_GAP;
+            addrRow3Y = addrRow2Y + ADDR_FIELD_HEIGHT + ADDR_ROW_GAP;
+            cursorY = addrRow3Y + ADDR_FIELD_HEIGHT + GAP;
+        }
         if (showsLines) {
             linesY = cursorY;
             cursorY += ADDRESS_HEIGHT + GAP;
@@ -267,6 +343,58 @@ public final class PlaceDetailScreen extends Screen implements ParentBackdrop {
         buttonY = cursorY;
 
         description.setBounds(contentX, descriptionY, contentW, descriptionH);
+
+        if (addressExpanded) {
+            Component autoLabel = Component.translatable("screen.howtogo.place_details.addr_reset_auto");
+            int autoBtnW = Math.max(42, this.font.width(autoLabel) + 10);
+            int toggleW = Math.max(60, contentW - autoBtnW - 4);
+            addressToggleButton = new PanelButton(contentX, addressToggleY, toggleW, ADDR_TOGGLE_HEIGHT,
+                    Component.translatable("screen.howtogo.place_details.address_collapse"),
+                    PanelButton.Kind.NEUTRAL, this::toggleAddressSection);
+            addressAutoButton = new PanelButton(contentX + toggleW + 4, addressToggleY,
+                    contentW - toggleW - 4, ADDR_TOGGLE_HEIGHT,
+                    autoLabel, PanelButton.Kind.NEUTRAL, this::resetAutoAddressFields);
+        } else {
+            addressToggleButton = new PanelButton(contentX, addressToggleY, contentW, ADDR_TOGGLE_HEIGHT,
+                    Component.translatable("screen.howtogo.place_details.address_expand"),
+                    PanelButton.Kind.NEUTRAL, this::toggleAddressSection);
+            addressAutoButton = null;
+        }
+
+        if (addressExpanded) {
+            ResolvedPlaceAddress autoAddr = PlaceAddressView.resolveAt(
+                    place.x(), place.z(), PlaceAddressRecord.EMPTY);
+            int gap2 = 4;
+            int numW = Math.min(72, Math.max(48, contentW / 4));
+            int streetW = contentW - numW - gap2;
+            int halfCol = (contentW - gap2) / 2;
+
+            streetNumberField = addrBox(contentX, addrRow1Y, numW,
+                    Component.translatable("screen.howtogo.place_details.addr_no_hint"),
+                    PlaceAddressRecord.MAX_NUMBER_LENGTH, streetNumberText);
+            streetField = addrBox(contentX + numW + gap2, addrRow1Y, streetW,
+                    autoHint("screen.howtogo.place_details.addr_street_hint", autoAddr.street()),
+                    PlaceAddressRecord.MAX_FIELD_LENGTH, streetText);
+            districtField = addrBox(contentX, addrRow2Y, halfCol,
+                    autoHint("screen.howtogo.place_details.addr_district_hint", autoAddr.district()),
+                    PlaceAddressRecord.MAX_FIELD_LENGTH, districtText);
+            cityField = addrBox(contentX + halfCol + gap2, addrRow2Y, contentW - halfCol - gap2,
+                    autoHint("screen.howtogo.place_details.addr_city_hint", autoAddr.city()),
+                    PlaceAddressRecord.MAX_FIELD_LENGTH, cityText);
+            provinceField = addrBox(contentX, addrRow3Y, halfCol,
+                    autoHint("screen.howtogo.place_details.addr_province_hint", autoAddr.province()),
+                    PlaceAddressRecord.MAX_FIELD_LENGTH, provinceText);
+            regionField = addrBox(contentX + halfCol + gap2, addrRow3Y, contentW - halfCol - gap2,
+                    autoHint("screen.howtogo.place_details.addr_region_hint", autoAddr.region()),
+                    PlaceAddressRecord.MAX_FIELD_LENGTH, regionText);
+        } else {
+            streetNumberField = null;
+            streetField = null;
+            districtField = null;
+            cityField = null;
+            provinceField = null;
+            regionField = null;
+        }
 
         String seed = tagsField != null ? tagsField.getValue() : tagsText;
         tagsField = new EditBox(this.font, contentX, tagsY, contentW, TAG_FIELD_HEIGHT,
@@ -313,6 +441,89 @@ public final class PlaceDetailScreen extends Screen implements ParentBackdrop {
                         Component.translatable("gui.cancel"), PanelButton.Kind.NEUTRAL, this::onClose));
     }
 
+    private EditBox addrBox(int x, int y, int w, Component hint, int maxLen, String value) {
+        EditBox box = new EditBox(this.font, x, y, w, ADDR_FIELD_HEIGHT, hint);
+        box.setHint(hint);
+        box.setMaxLength(maxLen);
+        box.setValue(value == null ? "" : value);
+        addRenderableWidget(box);
+        return box;
+    }
+
+    private static Component autoHint(String key, String autoValue) {
+        if (autoValue != null && !autoValue.isBlank()) {
+            return Component.translatable("screen.howtogo.place_details.addr_auto_hint",
+                    Component.translatable(key).getString(), autoValue);
+        }
+        return Component.translatable(key);
+    }
+
+    private void toggleAddressSection() {
+        liftAddressDrafts();
+        if (tagsField != null) {
+            tagsText = tagsField.getValue();
+        }
+        if (categoryField != null) {
+            categoryText = categoryField.getValue();
+        }
+        addressExpanded = !addressExpanded;
+        rebuildWidgets();
+    }
+
+    private void resetAutoAddressFields() {
+        streetText = "";
+        districtText = "";
+        cityText = "";
+        provinceText = "";
+        regionText = "";
+        if (streetField != null) {
+            streetField.setValue("");
+        }
+        if (districtField != null) {
+            districtField.setValue("");
+        }
+        if (cityField != null) {
+            cityField.setValue("");
+        }
+        if (provinceField != null) {
+            provinceField.setValue("");
+        }
+        if (regionField != null) {
+            regionField.setValue("");
+        }
+    }
+
+    private void liftAddressDrafts() {
+        if (streetNumberField != null) {
+            streetNumberText = streetNumberField.getValue();
+        }
+        if (streetField != null) {
+            streetText = streetField.getValue();
+        }
+        if (districtField != null) {
+            districtText = districtField.getValue();
+        }
+        if (cityField != null) {
+            cityText = cityField.getValue();
+        }
+        if (provinceField != null) {
+            provinceText = provinceField.getValue();
+        }
+        if (regionField != null) {
+            regionText = regionField.getValue();
+        }
+    }
+
+    private PlaceAddressRecord currentAddressRecord() {
+        String num = streetNumberField != null ? streetNumberField.getValue() : streetNumberText;
+        String st = streetField != null ? streetField.getValue() : streetText;
+        String dist = districtField != null ? districtField.getValue() : districtText;
+        String cty = cityField != null ? cityField.getValue() : cityText;
+        String prov = provinceField != null ? provinceField.getValue() : provinceText;
+        String reg = regionField != null ? regionField.getValue() : regionText;
+        return new PlaceAddressRecord(num, st, dist, cty, prov, reg);
+    }
+
     /** Whether this kind of place carries a type / resource type the player may write. */
     private boolean showsType() {
         return place.kind() == PlaceKind.SHOP || place.kind() == PlaceKind.RESOURCE;
@@ -354,7 +565,9 @@ public final class PlaceDetailScreen extends Screen implements ParentBackdrop {
             return;
         }
         onAccept.accept(PlaceDetails.of(description.value(), typedTags, favorite)
-                .withCategory(typedCategory).normalize());
+                .withCategory(typedCategory)
+                .withAddress(currentAddressRecord())
+                .normalize());
         onClose();
     }
 
@@ -403,6 +616,14 @@ public final class PlaceDetailScreen extends Screen implements ParentBackdrop {
                     return true;
                 }
             }
+            if (addressToggleButton != null && addressToggleButton.click(mouseX, mouseY)) {
+                descriptionFocused = false;
+                return true;
+            }
+            if (addressAutoButton != null && addressAutoButton.click(mouseX, mouseY)) {
+                descriptionFocused = false;
+                return true;
+            }
             if (insideFavorite(mouseX, mouseY)) {
                 favorite = !favorite;
                 // The old refusal was not about this switch, so a successful change clears it.
@@ -433,16 +654,30 @@ public final class PlaceDetailScreen extends Screen implements ParentBackdrop {
         // Tab is the only way the two fields trade focus: a plain Screen has no tab order, and without this
         // the description could never be reached from the widgets.
         if (keyCode == InputConstants.KEY_TAB) {
-            // Three fields at most, one cycle: description (not a widget, so it needs the flag), tag box, and
-            // the type box for a shop or resource point.
+            List<EditBox> cycle = new ArrayList<>();
+            if (streetNumberField != null) {
+                cycle.add(streetNumberField);
+                cycle.add(streetField);
+                cycle.add(districtField);
+                cycle.add(cityField);
+                cycle.add(provinceField);
+                cycle.add(regionField);
+            }
+            cycle.add(tagsField);
+            if (categoryField != null) {
+                cycle.add(categoryField);
+            }
             if (descriptionFocused) {
                 descriptionFocused = false;
-                setFocused(tagsField);
-            } else if (categoryField != null && getFocused() != categoryField) {
-                setFocused(categoryField);
+                setFocused(cycle.get(0));
             } else {
-                descriptionFocused = true;
-                setFocused(null);
+                int idx = cycle.indexOf(getFocused());
+                if (idx >= 0 && idx + 1 < cycle.size()) {
+                    setFocused(cycle.get(idx + 1));
+                } else {
+                    descriptionFocused = true;
+                    setFocused(null);
+                }
             }
             return true;
         }
@@ -551,6 +786,12 @@ public final class PlaceDetailScreen extends Screen implements ParentBackdrop {
         for (PanelButton button : buttons) {
             button.render(graphics, this.font, mouseX, mouseY);
         }
+        if (addressToggleButton != null) {
+            addressToggleButton.render(graphics, this.font, mouseX, mouseY);
+        }
+        if (addressAutoButton != null) {
+            addressAutoButton.render(graphics, this.font, mouseX, mouseY);
+        }
         // Last and unconditional: leaving the displacement pushed would misplace whatever the game draws
         // after the dialog.
         UiMotion.popFrame(graphics);
@@ -604,7 +845,9 @@ public final class PlaceDetailScreen extends Screen implements ParentBackdrop {
      * views cannot describe one place two ways.
      */
     private void drawAddress(GuiGraphics graphics) {
-        String line = PlaceAddressView.line(place.x(), place.z());
+        ResolvedPlaceAddress resolved = PlaceAddressView.resolveAt(
+                place.x(), place.z(), currentAddressRecord());
+        String line = PlaceAddressView.line(resolved);
         graphics.drawString(font, PlaceText.ellipsis(font, line, contentW), contentX, addressY,
                 UiMotion.fade(UiTheme.textSecondary(), UiMotion.stagger(ROW_ADDRESS, open)), false);
     }

@@ -75,7 +75,13 @@ final class MapFilterPanel {
             placeColours.add(UiTheme.place());
         }
 
-        int width = Math.max(font.width(title()),
+        String roadsAction = roadsEditLabel();
+        String divisionsAction = divisionsEditLabel();
+        int roadBtnW = BOX + BOX_GAP + font.width(roadsAction);
+        int divBtnW = BOX + BOX_GAP + font.width(divisionsAction);
+        int actionsRowW = roadBtnW + COLUMN_GAP + divBtnW;
+        int width = Math.max(
+                Math.max(font.width(title()), actionsRowW),
                 Math.max(Math.max(gridWidth(font, roads, ROAD_COLUMNS),
                                 gridWidth(font, places, PLACE_COLUMNS)),
                         BOX + BOX_GAP + font.width(linesLabel()))) + PAD * 2;
@@ -97,9 +103,17 @@ final class MapFilterPanel {
         boxes.add(new Toggle(left + PAD, row, BOX + BOX_GAP + font.width(linesLabel()), ROW_HEIGHT,
                 linesLabel(), !MapFilter.linesHidden(), UiTheme.accent(), MapFilter::toggleLines));
         row += ROW_HEIGHT + 1;
-        grid(boxes, font, places, placeColours, row, left, PLACE_COLUMNS,
+        row = grid(boxes, font, places, placeColours, row, left, PLACE_COLUMNS,
                 index -> MapFilter.isHidden(placeList().get(index)),
                 index -> MapFilter.togglePlace(placeList().get(index)));
+        row += 2;
+        boxes.add(new Toggle(left + PAD, row, roadBtnW, ROW_HEIGHT,
+                roadsAction, false, UiTheme.accent(), () -> {
+                    DivisionEditSession.deactivate();
+                    RoadEditSession.setActive(true);
+                }));
+        boxes.add(new Toggle(left + PAD + roadBtnW + COLUMN_GAP, row, divBtnW, ROW_HEIGHT,
+                divisionsAction, false, UiTheme.accent(), DivisionEditSession::toggleFromWorldMap));
         return boxes;
     }
 
@@ -285,6 +299,14 @@ final class MapFilterPanel {
 
     private static String linesLabel() {
         return Component.translatable("screen.howtogo.map_lines").getString();
+    }
+
+    private static String roadsEditLabel() {
+        return Component.translatable("screen.howtogo.map_roads_edit").getString();
+    }
+
+    private static String divisionsEditLabel() {
+        return Component.translatable("screen.howtogo.map_divisions_edit").getString();
     }
 
     private static String title() {

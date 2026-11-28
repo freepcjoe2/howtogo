@@ -1,4 +1,4 @@
-# 问道 HowToGo *(1.20.1 Forge 服务端与网页地图独立分支)*
+# Joe City How To Go *(1.20.1 Forge 服务端与网页地图独立分支)*
 
 [English](README.md) | **简体中文**
 
@@ -8,7 +8,7 @@
 
 > **分支说明 / Fork Notice**
 >
-> **本仓库（`freepcjoe2/howtogo`）是原版 [Dong-awa/howtogo](https://github.com/Dong-awa/howtogo) 的独立衍生分支，代码结构与功能已大幅重构。**
+> **Joe City How To Go（`freepcjoe2/howtogo`）是原版 问道（[Dong-awa/howtogo](https://github.com/Dong-awa/howtogo)）的独立衍生分支，代码结构与功能已大幅重构。**
 >
 > 本分支专注于 **Minecraft 1.20.1（Forge 47.1.0+）** 单版本实现并适配 **TerraFirmaGreg-Modern（TFG）** 整合包：移除了多版本与多加载器构建以及未使用的 MTR / RoadWeaver / MCPhone 联动与驾车模式（`Drive`），新增了原版所没有的服务端路网同步、面向 Cloudflare D1 的 HTTPS 地形与路网定时导出、局部区域导出过滤、步行模式水路（`WATER`）船运寻路以及网格道路编辑增强。**有关本分支的任何问题请直接在本仓库提交反馈，请勿向原版仓库反馈。**
 
@@ -19,7 +19,7 @@
 1. **独立的 Minecraft 1.20.1 Forge `47.1.0+` 工程** — 移除了 Stonecutter / Fabric / NeoForge 多端结构及 MTR / RoadWeaver / MCPhone 联动，改为纯 LegacyForge（`net.neoforged.moddev.legacyforge`）Java 17 单体工程。
 2. **新版 Xaero 模组兼容** — 直接基于 **Xaero's World Map `1.47.0`** 与 **Xaero's Minimap `26.4.2`** 构建与适配。
 3. **适配 TerraFirmaGreg-Modern（TFG）** — 支持 **Create + Create: Steam 'n' Rails** 轨道与车站（`#create:tracks`、`railways:track_*`、`railways:track_station`），网页地图导出支持 **TerraFirmaCraft** 各类水体（`tfc:fluid/salt_water`、`spring_water`、`river_water`），且默认导出所有已加载维度（`dimensions = []`，含 `beneath:the_beneath` 与 `ad_astra:*`）。
-4. **内置可选的服务端路网同步（`[sync]`）** — 提供纯服务端安全的 `howtogo:sync` 通道（配合 `IGNORE_ALL_VERSION`，原版或未装本模组的客户端/服务端均可正常联机互不干扰），支持 `config/howtogo/server/` 热加载与管理员 `/htg sync upload` 热更新。
+4. **内置可选的服务端路网同步（`[sync]`）** — 提供纯服务端安全的 `howtogo:sync` 通道（配合 `IGNORE_ALL_VERSION`，原版或未装本模组的客户端/服务端均可正常联机互不干扰），客户端自动从 `config/howtogo/server/` 下载更新，并支持管理员通过 `/htg upload` 手动上传。
 5. **HTTPS 地形与路网定时导出（`[web_export]`，面向 Cloudflare D1）** — 后台只读扫描 `.mca` 区块文件（不占写锁），默认每 2 小时增量渲染一次 `512×512` 透明底 PNG 地形瓦片（`1 像素 = 1 方块`，支持下界基岩顶层下扫描与 TFC 水深渲染），打包 `RoadMapSnapshot` JSON 并通过 HTTPS 增量推送至 **Cloudflare D1**；支持坐标边界裁剪（`bounds_*`）与仅导出道路周边区域（`only_regions_near_roads`）。
 6. **网格道路编辑与水路寻路增强** — 新增手动道路分组 `roadId`（`J` 合并 / `U` 拆分），解决网格城市十字路口误连或误拆问题；新增**直接删除单条路段**（`Delete` / `Shift + Delete` 无需删节点）；放开 **步行（Walk）** 模式直接沿水路（`WATER`）行船寻路（无需额外建立公交线路），并移除了整合包不适用的驾车（`Drive`）模式。
 
@@ -42,14 +42,15 @@
 ## 功能与操作说明
 
 ### 游戏内界面与功能
-- **`K`** *(未打开任何界面时)* — 打开 **问道主界面**（总览地图、目的地列表、设置、地图数据管理）。
-- **`/htg terminal`** — 打开 **导航终端**，支持步行（`Walk`）、公共交通（`Transit`）及备选路线对比。步行模式现已支持直接使用水路 `WATER` 与冰道 `ICE`（公共交通支持专用铁路、水路与冰道线路）。
+- **`K`** *(未打开任何界面时)* 或 **`/htg terminal`** — 直接打开 **目的地选择终端**，自动综合规划道路、水路（`WATER`）、冰道（`ICE`）、航线（`AIR`）与 `L` 编辑器中配置的公共交通线路并提供备选路线对比；右上角配有 **主界面** 按钮，可一键进入总览地图、设置、地图存档与自检。
 - **道路标签与自定义分类** — 可在 **设置 → 外观 → 道路标签** 中切换显示路名/编号牌/混合模式（`road_label_style`），并在 **道路分类** 中自定义类别与颜色；参见 [docs/road-categories.md](docs/road-categories.md)。
-- **导航 HUD 与小地图覆盖层** — 可在 **设置 → 导航 HUD → 地图显示模式** 中选择内置 HUD 面板或直接绘制在 Xaero 小地图上；参见 [docs/map-display-mode.md](docs/map-display-mode.md)。
-- **本地网页地图与地图存档** — 通过 `/htg webmap start` 启动本地浏览器地图，或通过 `/htg data` / `/htg export` / `/htg import` 导入导出 `.zip` 路网存档。
+- **行政区划与现实门牌地址** — 可通过主界面的 **行政区划** 按钮、**设置 → 行政区划管理** 或 `/htg divisions` 划分 `大区 > 省份 > 城市 > 区县` 层级范围；点击 **区块地图**（或 Xaero 世界地图右上角显示面板中的 **编辑行政区划**）即可直接在 **Xaero 世界地图** 中新建/编辑/删除区划（`+ 新建` / `编辑`，支持搜索上级区划），并使用 **画笔**（`1×1` / `3×3` / `5×5`）或 **框选** 工具在限定于上级范围的约束下涂抹/擦除 16×16 区块并支持 `Ctrl+Z` 撤销；同时可在地点详情中设置门牌号或手动覆盖字段（支持一键 **自动** 恢复匹配），并在导航终端支持**智能混合 / 逗号分隔 / 层级路径**及字段前缀多维度搜址。
+- **语音与文本转语音（TTS）** — 可在 **设置 → 语音与文本转语音（TTS）** 或使用 `/htg tts [on|off|test]` 开启、关闭并一键测试系统语音播报。
+- **导航 HUD 与小地图覆盖层** — 默认直接在 **Xaero 小地图**上绘制路线与转向提示（未安装 Xaero's Minimap 时自动回退至内置 HUD 面板，可在 **设置 → 导航 HUD** 中切换并调节内置小地图尺寸/缩放倍率以及界面地图缩放倍率）；参见 [docs/map-display-mode.md](docs/map-display-mode.md)。
+- **地图存档** — 通过 `/htg data` / `/htg export` / `/htg import` 导入导出 `.zip` 路网存档。
 
 ### Xaero 世界地图路网编辑
-打开 Xaero 世界地图（`M`）后，按 **`R`** 切换 **路网编辑模式**：
+打开 Xaero 世界地图（`M`）后，在右上角筛选面板点击 **编辑行政区划** 旁的 **编辑道路**（或按 **`R`**）即可切换 **路网编辑模式**：
 
 #### 鼠标操作（左键与右键）
 - **非编辑模式（`R` 关闭）**：Xaero 原版地图拖拽与右键菜单均保持不变；**`Ctrl + 左键`** 可直接在光标位置发起导航。
@@ -83,17 +84,18 @@
 只需将同一个模组 jar 同时放入 **Forge 1.20.1 服务端**（无需 Xaero）与 **客户端** 的 `mods/` 文件夹即可启用全服共享路网：
 
 1. 启动服务端一次，自动生成 `<服务端>/config/howtogo/server/` 与 `<服务端>/config/howtogo-common.toml`。
-2. 将各维度路网文件（如 `minecraft_overworld.json`、`minecraft_the_nether.json`、`minecraft_the_end.json`，或通过 `dimensions.json` 自定义映射）放入 `<服务端>/config/howtogo/server/`；也可在游戏内由管理员直接热更新上传：
-   - `/htg sync pause`（暂停自动覆盖）→ 在世界地图（`R`）中修改路网 → `/htg sync upload`（上传并推送给所有在线玩家）→ `/htg sync pull`（恢复同步）。
-3. 玩家进服或切换维度时会自动同步服务端路网，并在首次覆盖前将本地旧数据备份为 `<dimension>.json.local.bak`（单人存档不会被自动覆盖）。
+2. 玩家进服、切换维度或服务端路网更新时，客户端会**自动下载**并应用服务端路网，并在首次覆盖前将本地旧数据备份为 `<dimension>.json.local.bak`（单人存档不会被自动覆盖）。
+3. 将路网推送回服务端**仅支持手动命令且需要 OP 权限**（`upload_permission_level`，默认 `2`，本地编辑永远不会自动上传）：
+   - 可直接将各维度路网文件（如 `minecraft_overworld.json`、`minecraft_the_nether.json`、`minecraft_the_end.json`，或通过 `dimensions.json` 自定义映射）放入 `<服务端>/config/howtogo/server/`；
+   - 或由 OP 在世界地图（`R`）中修改路网后，手动执行 `/htg upload` 将当前维度路网上传至服务端并自动推送给所有在线玩家。
 
 ---
 
 ## 网站 HTTPS 定时导出（Cloudflare D1）
 
-如需将**世界地形图**（`512×512` RGBA PNG 瓦片，`1 像素 = 1 方块`）与**问道半矢量路网**（`roads.json` + `manifest.json`）展示在 **Cloudflare Pages / Workers + D1** 网站上：
+如需将**世界地形图**（`512×512` RGBA PNG 瓦片，`1 像素 = 1 方块`）与**Joe City How To Go 半矢量路网及行政区划**（`roads.json` 含 `divisions[]` 与解析后的地点地址 + `manifest.json`）展示在 **Cloudflare Pages / Workers + D1** 网站上：
 
-- 在 `config/howtogo-common.toml` 的 `[web_export]` 段配置 `enabled = true`、`endpoint_url`、`auth_token`、`interval_minutes = 120`（默认每 2 小时增量同步一次）。
+- 在 `config/howtogo-common.toml` 的 `[web_export]` 段配置 `enabled = true`、`endpoint_url`、`auth_token`、`interval_minutes = 120`、`export_divisions = true`（默认每 2 小时增量同步一次）。
 - **局部区域导出过滤**：
   - `bounds_enabled = true` 配合 `bounds_min_x` / `bounds_max_x` / `bounds_min_z` / `bounds_max_z` — 仅导出指定方块矩形范围内的像素与路段/地标（边界外像素自动透明裁剪）。
   - `only_regions_near_roads = true` 配合 `road_tile_padding_regions` — 仅导出有道路/地标经过（及其外扩指定区域数）的地形瓦片。
@@ -113,12 +115,14 @@
 | `/htg` | 显示帮助列表 |
 | `/htg terminal` | 打开目的地选择终端 |
 | `/htg stop` | 停止当前导航 |
-| `/htg mode [walk\|transit]` | 切换步行/公共交通出行模式 |
 | `/htg data` | 打开地图存档导出/导入界面 |
 | `/htg export` | 导出当前世界地图压缩包 |
 | `/htg import [archive]` | 预览并导入地图压缩包 |
-| `/htg webmap [start\|stop\|status]` | 控制本地浏览器网页地图服务 |
-| `/htg sync [status\|pull\|pause\|upload]` | 查看服务端路网同步状态、拉取、暂停或上传 |
+| `/htg upload` | 将当前维度路网手动上传至服务端（仅限 OP） |
+| `/htg sync [status]` | 查看服务端路网同步状态 |
+| `/htg divisions` | 打开行政区划管理界面与交互式区块地图（大区 / 省份 / 城市 / 区县） |
+| `/htg division [list\|here\|add\|remove]` | 在聊天栏查看、查询当前位置地址或增删行政区划 |
+| `/htg tts [on\|off\|test]` | 开关或测试文本转语音（TTS）导航播报 |
 | `/htg selftest` | 在当前世界运行内置自检 |
 
 ### 服务端管理员指令（`/htgexport`）
@@ -128,10 +132,10 @@
 
 ## 配置文件与数据路径
 
-- **客户端配置**：`config/howtogo-client.toml`（道路颜色、HUD 模式、标签样式、偏航容差、本地网页地图端口、联动模组开关）
+- **客户端配置**：`config/howtogo-client.toml`（道路颜色、HUD 模式/尺寸与缩放、界面地图大小缩放、标签样式、偏航容差、联动模组开关）
 - **通用 / 服务端配置**：`config/howtogo-common.toml`
   - `[sync]`：`enabled`、`poll_interval_seconds`、`upload_permission_level`、`max_network_bytes`
-  - `[web_export]`：`enabled`、`endpoint_url`、`allow_insecure_http`、`auth_token`、`interval_minutes`、`startup_delay_seconds`、`dimensions`、`export_landscape`、`export_roads`、`max_tile_radius_regions`、`bounds_enabled`、`bounds_min_x/max_x/min_z/max_z`、`only_regions_near_roads`、`road_tile_padding_regions`、`request_timeout_seconds`、`command_permission_level`
+  - `[web_export]`：`enabled`、`endpoint_url`、`allow_insecure_http`、`auth_token`、`interval_minutes`、`startup_delay_seconds`、`dimensions`、`export_landscape`、`export_roads`、`export_divisions`、`max_tile_radius_regions`、`bounds_enabled`、`bounds_min_x/max_x/min_z/max_z`、`only_regions_near_roads`、`road_tile_padding_regions`、`request_timeout_seconds`、`command_permission_level`
 - **客户端本地路网数据**：`config/howtogo/<世界名>/<维度>.json`
 - **服务端路网与导出缓存**：`config/howtogo/server/`（含 `web_export_state.json`）
 
@@ -153,5 +157,5 @@
 ## 许可与鸣谢
 
 - **开源协议**：MIT — 参见 [LICENSE](LICENSE)。
-- **原作者与致谢**：本独立分支由 `freepcjoe2/howtogo` 维护；原版 问道（HowToGo）模组由 **DongSZ** 与 **mc506lw** 创作（[Dong-awa/howtogo](https://github.com/Dong-awa/howtogo)）；服务端路网同步机制参考了 **moshushi_mjs** 的 `HowToGo_Connect` 设计。
+- **原作者与致谢**：**Joe City How To Go** 由 `freepcjoe2/howtogo` 维护；原版 问道（HowToGo）模组由 **DongSZ** 与 **mc506lw** 创作（[Dong-awa/howtogo](https://github.com/Dong-awa/howtogo)）；服务端路网同步机制参考了 **moshushi_mjs** 的 `HowToGo_Connect` 设计。
 - Minecraft 与 Xaero's World Map / Minimap 均为各自版权方所有的专有软件，仅在编译期作为 `modCompileOnly` 引用，本模组**不会**将其打包或重新分发。

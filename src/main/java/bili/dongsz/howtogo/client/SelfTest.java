@@ -28,26 +28,14 @@ import bili.dongsz.howtogo.route.Trip;
 import bili.dongsz.howtogo.store.RoutePreferenceStore;
 import bili.dongsz.howtogo.transit.LineStop;
 import bili.dongsz.howtogo.transit.TransitLine;
-import bili.dongsz.howtogo.webmap.RoadMapSnapshot;
-import bili.dongsz.howtogo.webmap.RoadMapUnavailableException;
-import bili.dongsz.howtogo.webmap.WebMapServer;
-import bili.dongsz.howtogo.webmap.WebMapService;
 import bili.dongsz.howtogo.worlddata.WorldArchive;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 
 import java.io.IOException;
-import java.net.ServerSocket;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -115,7 +103,6 @@ public final class SelfTest {
         results.add(checkStorage(network, lines));
         results.add(checkPlaceDetails());
         results.add(checkArchive());
-        results.add(checkWebMap(network));
         results.add(checkTheme());
         return results;
     }
@@ -126,8 +113,8 @@ public final class SelfTest {
         String detail = "nodes=" + network.nodeCount() + " segments=" + network.segmentCount()
                 + " places=" + places + " stops=" + stops.size() + " lines=" + lines.size()
                 + " rail=" + RailTrackStore.segments().size()
-                + " mode=" + Navigation.mode().id() + " boardOnly="
-                + RoutePreferenceStore.transitBoardOnly() + " debug=" + RoadConfig.debugLog();
+                + " boardOnly=" + RoutePreferenceStore.transitBoardOnly()
+                + " debug=" + RoadConfig.debugLog();
         boolean ok = network.segmentCount() == 0 || network.nodeCount() > 0;
         return new Result("command.howtogo.selftest.check.world", ok, detail);
     }
@@ -432,17 +419,29 @@ public final class SelfTest {
      */
     private static Result checkSimulatedRide() {
         Destination previous = Navigation.target();
-        TravelMode previousMode = Navigation.mode();
         Destination here = transitDestination(previous);
         if (here == null) {
             return new Result("command.howtogo.selftest.check.ride", true, "no destination to ride to");
         }
         try {
-            Navigation.setMode(TravelMode.TRANSIT);
-            Navigation.setTarget(here);
+            LocalPlayer player = Minecraft.getInstance().player;
+            double x = player != null ? player.getX() : here.x();
+            double z = player != null ? player.getZ() : here.z();
+            RoutePreferences policy = RoutePreferenceStore.preferences();
+            List<RouteOption> plans = RouteAlternatives.transit(
+                    RideRoads.of(RailTrackStore.forRouting(TravelMode.TRANSIT, policy)),
+                    Navigation.linesInPlay(), x, z, here.x(), here.z(), here.name(), policy);
+            RouteOption transitPlan = plans.stream()
+                    .filter(plan -> plan.isPresent() && plan.trip() != null)
+                    .findFirst()
+                    .orElse(null);
+            if (transitPlan == null) {
+                return new Result("command.howtogo.selftest.check.ride", true,
+                        "no public transport journey to '" + here.name() + "' from here");
+            }
+            Navigation.setTarget(here, transitPlan);
             Route route = Navigation.route();
-            if (!route.isPresent() || Navigation.fallbackHint() != null) {
-                // A route planned on foot is not a public transport journey: the destination has no line that reaches it, the ordinary state of a world with no transit network. Reported rather than failed for the same reason no-route is -- nothing here for this mod to have got wrong. The fallback is checked too, or a walking route would be taken for a ride that must show boarding prompts.
+            if (!route.isPresent()) {
                 return new Result("command.howtogo.selftest.check.ride", true,
                         "no public transport journey to '" + here.name() + "' from here");
             }
@@ -467,11 +466,10 @@ public final class SelfTest {
                     + " blocks, " + seen.size() + " line(s)"
                     + (boarded ? "" : " | no boarding prompt")
                     + (left ? "" : " | no alighting prompt")
-                    + " | " + String.join(" → ", seen);
+                    + " | " + String.join(" -> ", seen);
             boolean ok = !seen.isEmpty() && boarded && left;
             return new Result("command.howtogo.selftest.check.ride", ok, detail);
         } finally {
-            Navigation.setMode(previousMode);
             if (previous == null) {
                 Navigation.clear();
             } else {
@@ -880,107 +878,6 @@ public final class SelfTest {
     }
 
     /**
-     * Whether the browser map's server really starts and really serves, in this client.
-     * The harness runs the same server over a real socket, so the HTTP surface is covered outside; what only the game can answer is whether com.sun.net.httpserver resolves from a mod at all -- a launcher with a narrower module graph would leave the page dead with a NoClassDefFoundError -- and whether the page, its scripts and the vendored html2canvas are found through the mod's class loader, which differs between development and release.
-     * Checked on an OS-assigned port on the loopback address, and the server is stopped before returning, so a self-test leaves no listening socket and never collides with an open map.
-     * Why it does not use the main-thread hand-off: the real API reads roads by queueing work on this very thread and waiting, so asking it here would be the client thread waiting for itself. The snapshot is taken here and handed to the server as a finished reading, a copy by construction.
-     */
-    private static Result checkWebMap(RoadNetwork network) {
-        WebMapServer server = null;
-        try {
-            String dimension = Minecraft.getInstance().level == null
-                    ? "unknown"
-                    : Minecraft.getInstance().level.dimension().location().toString();
-            // The real reader, so the check sees exactly what a browser tab would: the player's roads and the read-only layers the world map draws. The fallback exists only for a client thread with no world, where the API would answer 503.
-            RoadMapSnapshot snapshot;
-            try {
-                snapshot = WebMapService.liveSnapshot();
-            } catch (RoadMapUnavailableException noWorld) {
-                snapshot = RoadMapSnapshot.of(WorldFiles.currentWorldKey(), dimension,
-                        network, RoadConfig.roadColors());
-            }
-            final RoadMapSnapshot reading = snapshot;
-            int autoSegments = 0;
-            for (RoadMapSnapshot.Segment segment : reading.segments()) {
-                if (segment.source() != null) {
-                    autoSegments++;
-                }
-            }
-
-            server = WebMapServer.start(() -> reading, freePort());
-            // Java 17's HttpClient is not AutoCloseable and the 1.20.1 and 1.20.4 nodes are Java 17 -- the same boundary as the rest of the Java-version differences. The probing body is one method either way; only the statement around it differs.
-            HttpClient client = newClient();
-            return probeWebMap(client, server, network, reading, autoSegments);
-        } catch (IOException | RuntimeException failed) {
-            // Most likely here: no port could be bound, or the JDK's HTTP module is not in the launcher's graph. Both are worth the whole line the command gives them.
-            return new Result("command.howtogo.selftest.check.webmap", false,
-                    "the browser map could not be served: " + failed);
-        } finally {
-            if (server != null) {
-                server.stop();
-            }
-        }
-    }
-
-    private static HttpClient newClient() {
-        return HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
-    }
-
-    /** Asks the running map server for its own assets and reports what came back. */
-    private static Result probeWebMap(HttpClient client, WebMapServer server, RoadNetwork network,
-                                       RoadMapSnapshot reading, int autoSegments)
-            throws IOException {
-                Reply page = fetch(client, server.url());
-                Reply script = fetch(client, server.url() + "js/app.js");
-                Reply library = fetch(client, server.url() + "vendor/html2canvas.min.js");
-                Reply roads = fetch(client, server.url() + "api/roads");
-
-                boolean pageOk = page.status == 200 && page.body.contains("<canvas");
-                boolean scriptOk = script.status == 200 && script.body.length() > 1000;
-                boolean libraryOk = library.status == 200 && library.body.length() > 100_000;
-                JsonObject payload = roads.status == 200
-                        ? JsonParser.parseString(roads.body).getAsJsonObject() : null;
-                boolean sourcesPresent = autoSegments == 0 || hasSourceField(payload);
-                boolean apiOk = payload != null
-                        && payload.get("version").getAsInt() == RoadMapSnapshot.FORMAT_VERSION
-                        && payload.getAsJsonArray("segments").size() == reading.segmentCount()
-                        && sourcesPresent;
-
-                String detail = "port=" + server.port() + " page=" + page.body.length() + "B"
-                        + " app.js=" + script.body.length() + "B"
-                        + " html2canvas=" + library.body.length() + "B"
-                        + " api=" + roads.status + "/" + (payload == null ? "-"
-                                : payload.getAsJsonArray("segments").size() + " segments")
-                        + " auto=" + autoSegments;
-                if (!pageOk) {
-                    detail += " | the page did not come back as the map";
-                }
-                if (!scriptOk || !libraryOk) {
-                    detail += " | an asset is missing from the jar";
-                }
-                if (!apiOk) {
-                    detail += " | the roads did not come back as the payload";
-                }
-                return new Result("command.howtogo.selftest.check.webmap",
-                        pageOk && scriptOk && libraryOk && apiOk, detail);
-    }
-
-    /**
-     * Whether the payload marks any segment as coming from a read-only layer. The sources are what the browser uses to say a road belongs to another mod rather than the player, so a payload with the auto-recognised segments but no sources would draw them as the player's own roads.
-     */
-    private static boolean hasSourceField(JsonObject payload) {
-        if (payload == null || !payload.has("segments")) {
-            return false;
-        }
-        for (var element : payload.getAsJsonArray("segments")) {
-            if (element.isJsonObject() && element.getAsJsonObject().has("source")) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
      * Whether the interface theme resolves the way it promises. A palette is a matter of taste and cannot pass or fail; the rule that chooses between the two palettes can.
      * Auto has to come out white in daylight, black at night and black in every dimension that has no sky. The spellings are checked too, because the two loaders write the setting differently -- one the id, one the constant name -- and an id that names nothing has to fall back rather than throw.
      * The mode in force is reported with the verdict, since the theme is wrong is otherwise a report nobody can act on.
@@ -1001,34 +898,5 @@ public final class SelfTest {
                 + " day=" + day + " night=" + night + " noSky=" + noSky
                 + " ids=" + ids + " unknown=" + unknownFallsBack;
         return new Result("command.howtogo.selftest.check.theme", ok, detail);
-    }
-
-    /** One HTTP reply, as the check above reads it. */
-    private record Reply(int status, String body) {
-    }
-
-    /** Fetches a URL from the loopback server, reporting a refusal as a status of -1. */
-    private static Reply fetch(HttpClient client, String url) {
-        try {
-            HttpResponse<String> response = client.send(
-                    HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(10)).GET()
-                            .build(),
-                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            return new Reply(response.statusCode(), response.body());
-        } catch (IOException | InterruptedException failed) {
-            if (failed instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
-            }
-            return new Reply(-1, "");
-        }
-    }
-
-    /** A port nothing else is listening on, so the self-test cannot collide with an open map. */
-    private static int freePort() {
-        try (ServerSocket probe = new ServerSocket(0)) {
-            return probe.getLocalPort();
-        } catch (IOException failed) {
-            return 0;
-        }
     }
 }

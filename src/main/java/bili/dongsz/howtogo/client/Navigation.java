@@ -73,18 +73,6 @@ public final class Navigation {
     private static double routeOriginZ = Double.NaN;
 
     /**
-     * How the player is travelling: what the route and estimate are built for.
-     * Held here so a switch re-plans from a clean slate; defaults to walking before the config is read.
-     */
-    private static TravelMode mode = TravelMode.WALK;
-    private static boolean modeLoaded;
-    /**
-     * Set once the player has picked a mode themselves.
-     * A config reload must not take that choice away: the config declares a default, not an override.
-     */
-    private static boolean modeChosen;
-
-    /**
      * Where the trip began, pinned for the whole session.
      * The route is rebuilt from the player's position when they leave it, but the origin marker must
      * not follow.
@@ -119,21 +107,6 @@ public final class Navigation {
     private static String lastCheckedDimension;
 
     /**
-     * The mode the last plan gave up on, or null when the one asked for was kept.
-     * So the readout can explain a walk route while the panel would otherwise claim rail.
-     */
-    private static TravelMode abandonedMode;
-    private static double abandonedSeconds = Double.NaN;
-    private static double walkingSeconds;
-
-    /**
-     * Whether the mode given up on was public transport and the destination is near enough to walk.
-     * The one fallback that is not a failure: no line was worth riding, so the walk is the answer.
-     * See fallbackHint and LinePlanner#closeEnoughToWalk.
-     */
-    private static boolean walkInsteadOfRiding;
-
-    /**
      * How much the player may move and still be served the cached plan list, in blocks.
      * Rounded so resizes, redraws and mouse nudges do not miss a cache whose first step starts on the
      * same road node either way; four blocks keeps the plan their own.
@@ -142,8 +115,8 @@ public final class Navigation {
 
     /**
      * How many plan lists the picker may keep.
-     * It re-plans on init (every resize) and on every mode/metric/avoid toggle; each answer is up to
-     * three A* searches. Eight covers three modes x two metrics plus an avoid variation.
+     * It re-plans on init (every resize) and on every metric/avoid toggle; each answer combines
+     * road and explicit transit searches.
      */
     private static final int PLANS_CACHE_CAPACITY = 8;
 
@@ -233,85 +206,8 @@ public final class Navigation {
         inkCacheNext = 0;
     }
 
-    public static TravelMode mode() {
-        if (!modeLoaded) {
-            loadConfiguredMode();
-        }
-        return mode;
-    }
-
-    public static String modeLabel() {
-        return mode().label();
-    }
-
-    /**
-     * Why the last plan was made on foot, or null when the chosen mode was kept.
-     * Null rather than an empty sentence, so callers can decide whether to draw a line at all.
-     */
-    public static String fallbackHint() {
-        if (abandonedMode == null) {
-            return null;
-        }
-        if (walkInsteadOfRiding) {
-            return net.minecraft.network.chat.Component
-                    .translatable("hud.howtogo.close_enough_to_walk").getString();
-        }
-        if (Double.isNaN(abandonedSeconds)) {
-            return net.minecraft.network.chat.Component
-                    .translatable("hud.howtogo.no_mode_route", abandonedMode.label()).getString();
-        }
-        return net.minecraft.network.chat.Component
-                .translatable("hud.howtogo.slower_than_walking", abandonedMode.label(),
-                        Route.formatDuration(abandonedSeconds), Route.formatDuration(walkingSeconds))
-                .getString();
-    }
-
-    /**
-     * Reads the configured starting mode and logs it.
-     * Does nothing while the config is unavailable, so the value is picked up next call.
-     */
-    public static void loadConfiguredMode() {
-        TravelMode configured = RoadConfig.defaultTravelMode();
-        if (configured == null) {
-            return;
-        }
-        mode = configured;
-        modeLoaded = true;
-        HowToGo.logInfo("[HowToGo] travel mode: {}", mode.id());
-    }
-
-    /**
-     * Re-reads the configured default after the config file reloaded.
-     * The mode is latched because a route is planned for it; does nothing when the player chose a mode
-     * this session.
-     */
-    public static void reloadConfiguredMode() {
-        if (modeChosen)return;
-        loadConfiguredMode();
-    }
-
-    /**
-     * Switches travel mode, re-planning the route straight away.
-     * The route itself differs by mode, so it is rebuilt rather than recoloured.
-     */
-    public static void setMode(TravelMode newMode) {
-        mode = newMode == null ? TravelMode.WALK : newMode;
-        modeLoaded = true;
-        modeChosen = true;
-        HowToGo.logInfo("[HowToGo] travel mode: {}", mode.id());
-        announceMode();
-        if (target != null)recompute();
-    }
-
-    private static void announceMode() {
-        LocalPlayer player = Minecraft.getInstance().player;
-        if (player == null)return;
-
-        // 26.1 removed the overlay flag, so an action-bar line became a system message.
-        player.displayClientMessage(
-                net.minecraft.network.chat.Component.translatable(
-                        "hud.howtogo.mode_switched", mode.label()),
-                true);
+    private static TravelMode activeMode() {
+        return transitTrip != null ? TravelMode.TRANSIT : TravelMode.WALK;
     }
 
     public static void setTarget(Destination destination) {
@@ -350,9 +246,6 @@ public final class Navigation {
             return;
         }
         target = destination;
-        mode = plan.mode() == null ? mode : plan.mode();
-        modeLoaded = true;
-        modeChosen = true;
         route = plan.route();
         transitTrip = plan.trip();
         LocalPlayer player = Minecraft.getInstance().player;
@@ -365,34 +258,16 @@ public final class Navigation {
         tripDimension = currentDimension();
         arrived = false;
         offRouteSince = 0L;
-        clearFallback();
-        noteWalkInsteadOfRiding(plan, x, z, destination);
         clearWrongWay();
         turns.reset();
         // Handed over whole rather than planned here, so mark the world it was planned against: tick
         // compares against this, not against when the route object was made.
         recordRoadState();
         HowToGo.logInfo(
-                "[HowToGo] route to {} for {} plan {}: {} points, {} blocks, {} turns, about {}",
-                destination.name(), mode.id(), plan.label(), route.points().size(),
+                "[HowToGo] route to {} plan {}: {} points, {} blocks, {} turns, about {}",
+                destination.name(), plan.label(), route.points().size(),
                 Math.round(route.totalLength()), plan.turns(),
                 Route.formatDuration(route.estimatedSeconds()));
-    }
-
-    /**
-     * Records the reason behind a walk handed over as the plan for public transport.
-     * The walk row exists only because no line was worth riding, and it is handed over under the
-     * chosen mode; it goes through the fallback state so HUD and picker agree.
-     */
-    private static void noteWalkInsteadOfRiding(RouteOption plan, double x, double z,
-                                               Destination destination) {
-        if (plan.strategy() != RouteStrategy.WALK) {
-            return;
-        }
-        abandonedMode = TravelMode.TRANSIT;
-        abandonedSeconds = Double.NaN;
-        walkingSeconds = route.estimatedSeconds();
-        walkInsteadOfRiding = LinePlanner.closeEnoughToWalk(x, z, destination.x(), destination.z());
     }
 
     public static void clear() {
@@ -406,7 +281,6 @@ public final class Navigation {
         arrived = false;
         offRouteSince = 0L;
         tripDimension = null;
-        clearFallback();
         clearWrongWay();
         turns.reset();
         clearInkCache();
@@ -727,7 +601,7 @@ public final class Navigation {
     private static void resolveWrongWayJunction(double x, double z) {
         LocalPlayer player = Minecraft.getInstance().player;
         RoadNetwork network = RoadStore.get();
-        wrongWayHighway = currentRoadClass(mode()) == RoadClass.HIGHWAY;
+        wrongWayHighway = currentRoadClass(activeMode()) == RoadClass.HIGHWAY;
         RoadSegment segment = network.segment(underfootSegmentId);
         if (segment == null) {
             failWrongWay();
@@ -920,7 +794,7 @@ public final class Navigation {
             classCandidateTicks = 0;
             return;
         }
-        RoadClass now = currentRoadClass(mode());
+        RoadClass now = currentRoadClass(activeMode());
         if (now == null || now == classUnderfoot) {
             classCandidate = null;
             classCandidateTicks = 0;
@@ -1147,7 +1021,7 @@ public final class Navigation {
      * One road lookup for both numbers, so panel and voice do not scan twice.
      */
     private static CallDistances callDistances() {
-        TravelMode active = mode();
+        TravelMode active = activeMode();
         RoadClass underfoot = currentRoadClass(active);
         if (underfoot != null) {
             CallDistances listed = listed(active, underfoot);
@@ -1175,6 +1049,7 @@ public final class Navigation {
             case WALK -> switch (roadClass) {
                 case PATH, ICE, ROAD, HIGHWAY -> WALK_DISTANCES;
                 case WATER -> TRANSIT_WATER;
+                case AIR -> TRANSIT_AIR;
                 default -> null;
             };
             case TRANSIT -> switch (roadClass) {
@@ -1384,8 +1259,16 @@ public final class Navigation {
      * The bare "continue on X" instruction for the readout, which has a distance slot of its own.
      * Same wording as maneuverSentence minus the countdown, so the two cannot drift.
      */
+    private static boolean onFootGuidance() {
+        if (transitTrip != null) {
+            return false;
+        }
+        RoadClass underfoot = currentRoadClass(TravelMode.WALK);
+        return underfoot != RoadClass.WATER && underfoot != RoadClass.AIR;
+    }
+
     public static String continuesAction(String turn, String road) {
-        return Component.translatable(mode() == TravelMode.WALK
+        return Component.translatable(onFootGuidance()
                 ? "hud.howtogo.turn_continues_walk"
                 : "hud.howtogo.turn_continues", turn, road).getString();
     }
@@ -1397,7 +1280,7 @@ public final class Navigation {
      */
     private static String continuesKey(boolean now) {
         return "hud.howtogo.hud_turn_continues"
-                + (mode() == TravelMode.WALK ? "_walk" : "")
+                + (onFootGuidance() ? "_walk" : "")
                 + (now ? "_now" : "");
     }
 
@@ -1612,7 +1495,7 @@ public final class Navigation {
     }
 
     public static boolean onHighway() {
-        return currentRoadClass(mode()) == RoadClass.HIGHWAY;
+        return currentRoadClass(activeMode()) == RoadClass.HIGHWAY;
     }
 
     /**
@@ -1683,50 +1566,29 @@ public final class Navigation {
 
     /**
      * Plans a route from the player to a destination for the picker to draw before anything is
-     * committed.
-     * Pure over its arguments: the live session is untouched, so opening the picker mid-trip cannot
-     * hijack it. The walking baseline is deliberately not applied -- a preview shows what the chosen mode
-     * does, and previewing the walk would make every mode look identical.
+     * committed. Pure over its arguments: the live session is untouched.
      * @param destination where the trip would end
-     * @param planMode the mode to plan for, or null for the mode in force
      * @param preferences the policy, or null for the policy in force
      */
-    public static RoutePreview preview(Destination destination, TravelMode planMode,
-                                       RoutePreferences preferences) {
+    public static RoutePreview preview(Destination destination, RoutePreferences preferences) {
         if (destination == null) {
             return null;
         }
-        TravelMode active = planMode == null ? mode() : planMode;
         RoutePreferences policy = preferences == null ? RoutePreferenceStore.preferences() : preferences;
 
         LocalPlayer player = Minecraft.getInstance().player;
         double x = player != null ? player.getX() : destination.x();
         double z = player != null ? player.getZ() : destination.z();
-        RoadNetwork network = RailTrackStore.forRouting(active, policy);
 
-        Planned plan = planRoute(network, active, policy, x, z, destination);
+        Planned plan = planBest(policy, x, z, destination);
         Route planned = plan.route();
-        // The journey behind the route, kept for drawing rather than guidance: only it knows which stretch
-        // rides which line. Null for every mode but public transport.
         Trip journey = plan.trip();
-        if (!planned.isPresent() && active != TravelMode.WALK
-                && RoadConfig.fallBackToWalkingWhenSlower()) {
-            // The same walking comparison the live route makes, so the line the picker draws is the line the
-            // HUD guides along. Applied only when there is no journey at all: an existing transit journey is
-            // never previewed as a walk.
-            planned = RoadRouter.findRoute(RailTrackStore.forRouting(TravelMode.WALK, policy), x, z,
-                    destination.x(), destination.z(), destination.name(), TravelMode.WALK, policy);
-            // The line is the walker's now, whatever mode was asked for.
-            journey = null;
-        }
         if (!planned.isPresent()) {
-            // Said out loud here because a preview that finds nothing shows the reason in the picker and
-            // nowhere else. The reason names the branch, which is what makes it answerable; the log uses the
-            // translation key, the picker the sentence.
+            RoadNetwork network = RailTrackStore.forRouting(TravelMode.WALK, policy);
             RouteFailure why = RoadRouter.explainFailure(network, x, z, destination.x(),
-                    destination.z(), active, policy);
-            HowToGo.logInfo("[HowToGo] no route to {} for {} from ({}, {}): {}",
-                    destination.name(), active.id(), Math.round(x), Math.round(z), why);
+                    destination.z(), TravelMode.WALK, policy);
+            HowToGo.logInfo("[HowToGo] no route to {} from ({}, {}): {}",
+                    destination.name(), Math.round(x), Math.round(z), why);
             return new RoutePreview(planned, journey, x, z, destination, failureText(why));
         }
         return new RoutePreview(planned, journey, x, z, destination, null);
@@ -1734,9 +1596,7 @@ public final class Navigation {
 
     /**
      * Every plan the picker may offer for one destination, quickest first, or empty.
-     * Pure like preview. Unlike preview it does not fall back to walking -- the list answers "which way",
-     * and a walk offered as the only row of a drive would be a different journey. Cached by the question
-     * (see plansCache, worldStamp); the result is a copy.
+     * Pure like preview. Cached by the question (see plansCache, worldStamp); the result is a copy.
      * @param destination where the trip would end, or null for no plans
      * @return up to RouteAlternatives#MAX_PLANS plans, or an empty list
      */
@@ -1744,19 +1604,18 @@ public final class Navigation {
         if (destination == null) {
             return List.of();
         }
-        TravelMode active = mode();
         RoutePreferences policy = RoutePreferenceStore.preferences();
         LocalPlayer player = Minecraft.getInstance().player;
         double x = player != null ? player.getX() : destination.x();
         double z = player != null ? player.getZ() : destination.z();
-        PlansKey key = new PlansKey(destination, active, policy,
+        PlansKey key = new PlansKey(destination, policy,
                 Math.round(x / PLANS_CACHE_ROUNDING), Math.round(z / PLANS_CACHE_ROUNDING),
                 currentDimension(), worldStamp());
         List<RouteOption> cached = plansCache.get(key);
         if (cached != null) {
             return cached;
         }
-        List<RouteOption> plans = List.copyOf(planAlternatives(active, policy, x, z, destination));
+        List<RouteOption> plans = List.copyOf(planAlternatives(policy, x, z, destination));
         plansCache.put(key, plans);
         // Bounded by hand: the eviction rule is one loop, and the oldest question is the first key.
         while (plansCache.size() > PLANS_CACHE_CAPACITY) {
@@ -1768,35 +1627,40 @@ public final class Navigation {
     }
 
     /**
-     * One strategy question asked of the route package; the mode decides how it is asked.
-     * The transit branch mirrors planRoute so the plans the picker compares are plans the navigation
-     * can follow; the road branch asks for alternatives over the same merged network.
+     * Plans all viable alternatives for a destination by merging unified road routes
+     * (roads, water, ice, airways) with any explicit transit-line journeys, ranked by the active metric.
      */
-    private static List<RouteOption> planAlternatives(TravelMode active, RoutePreferences policy,
+    private static List<RouteOption> planAlternatives(RoutePreferences policy,
                                                       double x, double z, Destination destination) {
-        if (active == TravelMode.TRANSIT) {
-            List<TransitLine> lines = linesInPlay();
-            RoadNetwork network = RailTrackStore.forRouting(active, policy);
-            return RouteAlternatives.transit(
-                    RideRoads.of(network),
-                    lines, x, z, destination.x(), destination.z(), destination.name(), policy);
+        RoadNetwork roadNetwork = RailTrackStore.forRouting(TravelMode.WALK, policy);
+        List<RouteOption> roadPlans = RouteAlternatives.roads(roadNetwork, x, z, destination.x(),
+                destination.z(), destination.name(), TravelMode.WALK, policy);
+
+        List<TransitLine> lines = linesInPlay();
+        if (lines.isEmpty()) {
+            return roadPlans;
         }
-        RoadNetwork network = RailTrackStore.forRouting(active, policy);
-        List<RouteOption> plans = RouteAlternatives.roads(network, x, z, destination.x(),
-                destination.z(), destination.name(), active, policy);
-        if (plans.isEmpty() && active != TravelMode.WALK
-                && RoadConfig.fallBackToWalkingWhenSlower()) {
-            Route walked = RoadRouter.findRoute(RoadRouter.workspaceFor(network), x, z,
-                    destination.x(), destination.z(), destination.name(), TravelMode.WALK, policy);
-            if (walked.isPresent()) {
-                boolean shortestFirst = policy.metric()
-                        == bili.dongsz.howtogo.route.RoutePreference.SHORTEST_DISTANCE;
-                plans = List.of(new RouteOption(walked, null, active, shortestFirst
-                        ? bili.dongsz.howtogo.route.RouteStrategy.SHORTEST
-                        : bili.dongsz.howtogo.route.RouteStrategy.FASTEST));
+        RoadNetwork transitNetwork = RailTrackStore.forRouting(TravelMode.TRANSIT, policy);
+        List<RouteOption> transitPlans = RouteAlternatives.transit(
+                RideRoads.of(transitNetwork),
+                lines, x, z, destination.x(), destination.z(), destination.name(), policy);
+
+        List<RouteOption> combined = new ArrayList<>(roadPlans.size() + transitPlans.size());
+        combined.addAll(roadPlans);
+        for (RouteOption option : transitPlans) {
+            if (option.trip() != null || roadPlans.isEmpty()) {
+                combined.add(option);
             }
         }
-        return plans;
+        boolean shortestFirst = policy.metric()
+                == bili.dongsz.howtogo.route.RoutePreference.SHORTEST_DISTANCE;
+        combined.sort(shortestFirst
+                ? java.util.Comparator.comparingDouble(RouteOption::length)
+                : java.util.Comparator.comparingDouble(RouteOption::seconds));
+        if (combined.size() > RouteAlternatives.MAX_PLANS) {
+            return List.copyOf(combined.subList(0, RouteAlternatives.MAX_PLANS));
+        }
+        return combined;
     }
 
     /**
@@ -1836,7 +1700,7 @@ public final class Navigation {
      * that a few blocks of drift does not move. The destination is the record, so equality matches the
      * picker's own idea of one place.
      */
-    private record PlansKey(Destination destination, TravelMode mode, RoutePreferences preferences,
+    private record PlansKey(Destination destination, RoutePreferences preferences,
                             long originX, long originZ, String dimension, long worldStamp) {
     }
 
@@ -1892,45 +1756,9 @@ public final class Navigation {
         turns.reset();
         // The store, not the config: picker buttons change the policy between two plans.
         RoutePreferences preferences = RoutePreferenceStore.preferences();
-        TravelMode active = mode();
-        RoadNetwork usable = RailTrackStore.forRouting(active, preferences);
-        // Public transport first, as a journey of legs: one route in one mode cannot say where the riding
-        // begins. The plain route is still the fallback.
-        Planned planned = planRoute(usable, active, preferences, x, z, target);
-        Route plannedRoute = planned.route();
-        // The journey behind the route, taken before the walking comparison: a route that turns out to be
-        // a walk is not that journey.
+        Planned planned = planBest(preferences, x, z, target);
         transitTrip = planned.trip();
-        clearFallback();
-
-        // Walking is the comparison every other mode must beat, so it is planned whenever another mode was
-        // asked for. A mode is a preference, not a promise to travel badly.
-        if (active != TravelMode.WALK && RoadConfig.fallBackToWalkingWhenSlower()) {
-            Route onFoot = RoadRouter.findRoute(
-                    RailTrackStore.forRouting(TravelMode.WALK, preferences),
-                    x, z, target.x(), target.z(), target.name(), TravelMode.WALK, preferences);
-            if (onFoot.isPresent() && losesToWalking(plannedRoute, onFoot)) {
-                // A transit journey that exists is not taken away because a walk is quicker: the player asked to
-                // go by line, and a route that quietly becomes a walk looks like the mode is broken. The comparison
-                // is still made and logged, and the walk can be offered by the picker. A journey the lines cannot
-                // carry is still answered with the walk.
-                if (active == TravelMode.TRANSIT && plannedRoute.isPresent()) {
-                    HowToGo.diagnostic(
-                            "[HowToGo] transit is slower than walking ({} vs {}); keeping transit, "
-                                    + "the walk is an alternative rather than a replacement",
-                            Route.formatDuration(plannedRoute.estimatedSeconds()),
-                            Route.formatDuration(onFoot.estimatedSeconds()));
-                } else {
-                    noteFallback(active, plannedRoute, onFoot, preferences);
-                    route = onFoot;
-                    // A walk is not the journey transit guidance is about, even when the mode still says transit.
-                    transitTrip = null;
-                    logRoute(preferences);
-                    return;
-                }
-            }
-        }
-        route = plannedRoute;
+        route = planned.route();
         logRoute(preferences);
     }
 
@@ -1964,95 +1792,62 @@ public final class Navigation {
     /**
      * A plan: the route to draw and the journey it was flattened from.
      * They must be the same plan, or the guidance would describe a journey it is not navigating. Null
-     * for every mode but public transport.
+     * when not riding an explicit transit line.
      */
     private record Planned(Route route, Trip trip) {
     }
 
     /**
-     * Plans a route in one mode, as a transit journey when that is the mode.
-     * One place, because the picker's preview and the live route must agree; a preview planned by a
-     * different rule would show a route abandoned the moment the button is pressed. The plain route is
-     * the fallback rather than an error.
+     * Plans the best unified route across roads/water/ice/airways and any explicit transit lines.
      */
-    private static Planned planRoute(RoadNetwork network, TravelMode mode,
-                                     RoutePreferences preferences, double x, double z,
-                                     Destination target) {
-        if (mode == TravelMode.TRANSIT) {
-            // No fallback of any kind: a route boarding at the nearest point of a line nobody chose is a
-            // wrong answer, not a worse one. When no line can carry the trip the answer is empty, and the
-            // walking comparison may offer the walk.
-            List<TransitLine> lines = linesInPlay();
-            Trip trip = TransitPlanner.plan(
-                    RideRoads.of(network), lines,
+    private static Planned planBest(RoutePreferences preferences, double x, double z,
+                                    Destination target) {
+        RoadNetwork roadNetwork = RailTrackStore.forRouting(TravelMode.WALK, preferences);
+        Route roadRoute = RoadRouter.findRoute(roadNetwork, x, z, target.x(), target.z(),
+                target.name(), TravelMode.WALK, preferences);
+
+        List<TransitLine> lines = linesInPlay();
+        Trip trip = null;
+        Route transitRoute = Route.empty();
+        if (!lines.isEmpty()) {
+            RoadNetwork transitNetwork = RailTrackStore.forRouting(TravelMode.TRANSIT, preferences);
+            trip = TransitPlanner.plan(RideRoads.of(transitNetwork), lines,
                     x, z, target.x(), target.z(), target.name(), preferences);
-            if (!trip.isPresent()) {
+            if (trip != null && trip.isPresent()) {
+                transitRoute = TransitPlanner.asRoute(trip, target.name());
+            } else {
                 HowToGo.diagnostic("[HowToGo] public transport: no journey over {} line(s)",
                         lines.size());
-                return new Planned(Route.empty(), null);
             }
-            return new Planned(TransitPlanner.asRoute(trip, target.name()), trip);
         }
-        return new Planned(RoadRouter.findRoute(network, x, z, target.x(), target.z(), target.name(),
-                mode, preferences), null);
-    }
 
-    /**
-     * Whether the chosen mode has nothing to offer over walking. A mode that found no route counts,
-     * not only a slow one.
-     */
-    private static boolean losesToWalking(Route planned, Route onFoot) {
-        return !planned.isPresent() || planned.estimatedSeconds() > onFoot.estimatedSeconds();
-    }
-
-    private static void clearFallback() {
-        abandonedMode = null;
-        abandonedSeconds = Double.NaN;
-        walkingSeconds = 0;
-        walkInsteadOfRiding = false;
-    }
-
-    /** Records that the chosen mode was dropped, and says so in the log, where the numbers survive. */
-    private static void noteFallback(TravelMode abandoned, Route planned, Route onFoot,
-                                     RoutePreferences preferences) {
-        abandonedMode = abandoned;
-        walkingSeconds = onFoot.estimatedSeconds();
-        // A transit plan with no journey and a walkable destination is the one case where walking is not
-        // the mode failing: no line was worth taking. Asked of the same distance LinePlanner refuses a ride
-        // for, so plan and explanation cannot disagree.
-        walkInsteadOfRiding = abandoned == TravelMode.TRANSIT && !planned.isPresent()
-                && LinePlanner.closeEnoughToWalk(routeOriginX, routeOriginZ, target.x(), target.z());
-        if (planned.isPresent()) {
-            abandonedSeconds = planned.estimatedSeconds();
-            HowToGo.diagnostic(
-                    "[HowToGo] {} is slower than walking ({} vs {}); planning on foot",
-                    abandoned.id(), Route.formatDuration(abandonedSeconds),
-                    Route.formatDuration(walkingSeconds));
-            return;
+        if (transitRoute.isPresent()) {
+            boolean shortest = preferences.metric()
+                    == bili.dongsz.howtogo.route.RoutePreference.SHORTEST_DISTANCE;
+            boolean transitBetter = !roadRoute.isPresent() || (shortest
+                    ? transitRoute.totalLength() < roadRoute.totalLength()
+                    : transitRoute.estimatedSeconds() < roadRoute.estimatedSeconds());
+            if (transitBetter) {
+                return new Planned(transitRoute, trip);
+            }
         }
-        HowToGo.diagnostic("[HowToGo] {} finds no route here ({}); planning on foot",
-                abandoned.id(), RoadRouter.explainFailure(RailTrackStore.forRouting(abandoned, preferences),
-                        routeOriginX, routeOriginZ, target.x(), target.z(), abandoned, preferences));
+        return new Planned(roadRoute, null);
     }
 
-    /**
-     * Logs the plan that was kept, named from the route rather than the selected mode, since a
-     * fallback has just made those different.
-     */
     private static void logRoute(RoutePreferences preferences) {
         if (route.isPresent()) {
             HowToGo.diagnostic(
-                    "[HowToGo] route to {} from ({}, {}) for {}: {} points, {} blocks, {} turns "
+                    "[HowToGo] route to {} from ({}, {}) ({}): {} points, {} blocks, {} turns "
                             + "| network {} nodes / {} segments",
                     target.name(), Math.round(routeOriginX), Math.round(routeOriginZ),
                     route.travelMode().id(), route.points().size(), Math.round(route.totalLength()),
                     route.maneuvers().size(),
                     RoadStore.get().nodeCount(), RoadStore.get().segmentCount());
         } else {
-            HowToGo.logInfo("[HowToGo] no route to {} for {}: {}", target.name(),
-                    mode().id(), RoadRouter.explainFailure(
-                            RailTrackStore.forRouting(mode(), preferences), routeOriginX,
-                            routeOriginZ, target.x(), target.z(), mode(), preferences));
+            HowToGo.logInfo("[HowToGo] no route to {}: {}", target.name(),
+                    RoadRouter.explainFailure(
+                            RailTrackStore.forRouting(TravelMode.WALK, preferences), routeOriginX,
+                            routeOriginZ, target.x(), target.z(), TravelMode.WALK, preferences));
         }
     }
 }

@@ -83,6 +83,7 @@ public final class RoadNameScreen extends Screen implements ParentBackdrop {
     private final Consumer<String> onAccept;
 
     private final PlaceKind initialKind;
+    private final Destination initialPlace;
     private final Predicate<PlaceKind> kindAllowed;
     private final PlaceApply onAcceptPlace;
     /**
@@ -159,6 +160,7 @@ public final class RoadNameScreen extends Screen implements ParentBackdrop {
         this.anchorY = anchorY;
         this.onAccept = onAccept;
         this.initialKind = null;
+        this.initialPlace = null;
         this.kindAllowed = null;
         this.onAcceptPlace = null;
         this.initialLayer = 0;
@@ -187,6 +189,7 @@ public final class RoadNameScreen extends Screen implements ParentBackdrop {
         this.anchorY = anchorY;
         this.onAccept = null;
         this.initialKind = null;
+        this.initialPlace = null;
         this.kindAllowed = null;
         this.onAcceptPlace = null;
         // Normalised before anything reads it: a null category cannot say which class the road is, and a deleted id draws as the built-in category everywhere else.
@@ -208,9 +211,9 @@ public final class RoadNameScreen extends Screen implements ParentBackdrop {
      */
     public RoadNameScreen(Screen parent, String titleKey, String initialValue, PlaceKind initialKind,
                           Predicate<PlaceKind> kindAllowed, PlaceDetails initialDetails,
-                          double anchorX, double anchorY, PlaceApply onAcceptPlace) {
-        this(parent, titleKey, initialValue, initialKind, kindAllowed, initialDetails, anchorX,
-                anchorY, onAcceptPlace, null);
+                          Destination place, double anchorX, double anchorY, PlaceApply onAcceptPlace) {
+        this(parent, titleKey, initialValue, initialKind, kindAllowed, initialDetails, place,
+                anchorX, anchorY, onAcceptPlace, null);
     }
 
     /**
@@ -219,7 +222,7 @@ public final class RoadNameScreen extends Screen implements ParentBackdrop {
      */
     public RoadNameScreen(Screen parent, String titleKey, String initialValue, PlaceKind initialKind,
                           Predicate<PlaceKind> kindAllowed, PlaceDetails initialDetails,
-                          double anchorX, double anchorY, PlaceApply onAcceptPlace,
+                          Destination place, double anchorX, double anchorY, PlaceApply onAcceptPlace,
                           Runnable onCancel) {
         super(Component.translatable(titleKey));
         this.parent = parent;
@@ -229,6 +232,7 @@ public final class RoadNameScreen extends Screen implements ParentBackdrop {
         this.anchorY = anchorY;
         this.onAccept = null;
         this.initialKind = initialKind == null ? PlaceKind.PLACE : initialKind;
+        this.initialPlace = place;
         this.kindAllowed = kindAllowed;
         this.onAcceptPlace = onAcceptPlace;
         this.selectedKind = this.initialKind;
@@ -344,11 +348,17 @@ public final class RoadNameScreen extends Screen implements ParentBackdrop {
     }
 
     /**
-     * The destination the draft dialog is shown for. Only its name and source are read, so the coordinates are a placeholder; the real node must not enter a screen.
+     * The destination the draft dialog is shown for. Keeps the real node's coordinates, source, and
+     * place id so address/division lookup in the details dialog reflects the POI's true location.
      */
     private Destination draftPlaceName() {
-        return new Destination(field.getValue(), 0, 0, 0, PlaceSources.MANUAL, Destination.NO_COLOR,
-                selectedKind, null);
+        int px = initialPlace != null ? initialPlace.x() : 0;
+        int py = initialPlace != null ? initialPlace.y() : 0;
+        int pz = initialPlace != null ? initialPlace.z() : 0;
+        String source = initialPlace != null ? initialPlace.source() : PlaceSources.MANUAL;
+        int color = initialPlace != null ? initialPlace.color() : Destination.NO_COLOR;
+        String placeId = initialPlace != null ? initialPlace.placeId() : null;
+        return new Destination(field.getValue(), px, py, pz, source, color, selectedKind, placeId);
     }
 
     private void accept() {

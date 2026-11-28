@@ -4,6 +4,7 @@ import bili.dongsz.howtogo.HowToGo;
 import bili.dongsz.howtogo.road.RoadNetwork;
 import bili.dongsz.howtogo.road.RoadSegment;
 import bili.dongsz.howtogo.road.RoadStorage;
+import bili.dongsz.howtogo.sync.RoadSyncCodec;
 import net.minecraft.client.Minecraft;
 
 import java.io.IOException;
@@ -95,6 +96,29 @@ public final class RoadStore {
         }
         network = RoadStorage.load(boundPath);
         dirty = false;
+    }
+
+    /** Whether the current network has unsaved in-memory changes. */
+    public static boolean isDirty() {
+        return dirty;
+    }
+
+    /**
+     * Returns the SHA-256 hex digest of the saved road file on disk for {@code expectedDimensionId},
+     * or {@code null} when unloaded, dirty, or missing.
+     */
+    public static String currentFileSha256(String expectedDimensionId) {
+        ensureBound();
+        String currentDim = currentDimensionId();
+        if (expectedDimensionId == null || !expectedDimensionId.equals(currentDim)
+                || boundPath == null || dirty || !Files.isRegularFile(boundPath)) {
+            return null;
+        }
+        try {
+            return RoadSyncCodec.sha256Hex(Files.readAllBytes(boundPath));
+        } catch (IOException e) {
+            return null;
+        }
     }
 
     /** Returns the current dimension id (e.g. "minecraft:overworld"), or null when no level is loaded. */

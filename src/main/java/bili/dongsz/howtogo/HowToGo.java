@@ -4,6 +4,8 @@ import bili.dongsz.howtogo.api.ApiBootstrap;
 import bili.dongsz.howtogo.api.ClientScheduler;
 import bili.dongsz.howtogo.client.AddonRoadStore;
 import bili.dongsz.howtogo.client.AutoSelfTest;
+import bili.dongsz.howtogo.client.DivisionEditSession;
+import bili.dongsz.howtogo.client.DivisionMapOverlay;
 import bili.dongsz.howtogo.client.MapFilterOverlay;
 import bili.dongsz.howtogo.client.Narration;
 import bili.dongsz.howtogo.client.NavHudRenderer;
@@ -21,7 +23,6 @@ import bili.dongsz.howtogo.store.RoutePreferenceStore;
 import bili.dongsz.howtogo.sync.RoadSyncConfig;
 import bili.dongsz.howtogo.sync.RoadSyncNet;
 import bili.dongsz.howtogo.sync.RoadSyncServer;
-import bili.dongsz.howtogo.webmap.WebMapService;
 import com.mojang.logging.LogUtils;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.common.MinecraftForge;
@@ -44,12 +45,20 @@ public final class HowToGo {
     public static final String MODID = "howtogo";
     public static final Logger LOGGER = LogUtils.getLogger();
 
+    private static boolean isClientDist() {
+        try {
+            return FMLEnvironment.dist == Dist.CLIENT;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     /**
      * Writes one of the mod's own diagnostics, only when RoadConfig.debugLog() is on.
      * A diagnostic describes how the mod is working (per-second rail line, map frame cost, route arithmetic); warnings and errors stay on the logger directly.
      */
     public static void diagnostic(String format, Object... args) {
-        if (FMLEnvironment.dist == Dist.CLIENT && RoadConfig.debugLog()) {
+        if (isClientDist() && RoadConfig.debugLog()) {
             LOGGER.info(format, args);
         }
     }
@@ -59,7 +68,7 @@ public final class HowToGo {
      * The periodic lines -- autosaves, data re-reads, route recalculations, the editing mode's on and off notes -- and the one-off lifecycle lines alike go through here, so the settings screen's log switch quiets the whole mod with one answer while warnings and errors stay on the logger directly. Diagnostics keep their own gate: turning info off never hides a line the debug switch explicitly asked for.
      */
     public static void logInfo(String format, Object... args) {
-        if (FMLEnvironment.dist != Dist.CLIENT || RoadConfig.logInfo()) {
+        if (!isClientDist() || RoadConfig.logInfo()) {
             LOGGER.info(format, args);
         }
     }
@@ -92,10 +101,9 @@ public final class HowToGo {
             // Addon layers: one version comparison per source per tick, re-read only when it moves.
             HowToGoTicks.onClientTick(AddonRoadStore::tick);
             HowToGoTicks.onClientTick(RoadEditSession::tick);
+            HowToGoTicks.onClientTick(DivisionEditSession::tick);
             // The main screen's key is for the world rather than a screen, so it is read from the tick.
             HowToGoTicks.onClientTick(RoadEditHandler::tickMainMenuKey);
-            // The browser map's server, if the config starts it: waits for a loaded world, since
-            HowToGoTicks.onClientTick(WebMapService::tick);
             HowToGoTicks.onClientTick(Navigation::tick);
             // Command deferral: a screen cannot open from inside the command that asked
             HowToGoTicks.onClientTick(HowToGoCommand::tick);
@@ -118,18 +126,17 @@ public final class HowToGo {
             MinecraftForge.EVENT_BUS.addListener(MapFilterOverlay::onMousePressed);
             MinecraftForge.EVENT_BUS.addListener(MapFilterOverlay::onMouseDragged);
             MinecraftForge.EVENT_BUS.addListener(MapFilterOverlay::onMouseReleased);
+            MinecraftForge.EVENT_BUS.addListener(DivisionMapOverlay::onScreenRender);
+            MinecraftForge.EVENT_BUS.addListener(DivisionMapOverlay::onMousePressed);
+            MinecraftForge.EVENT_BUS.addListener(DivisionMapOverlay::onMouseDragged);
+            MinecraftForge.EVENT_BUS.addListener(DivisionMapOverlay::onMouseReleased);
+            MinecraftForge.EVENT_BUS.addListener(DivisionMapOverlay::onMouseScrolled);
+            MinecraftForge.EVENT_BUS.addListener(DivisionMapOverlay::onKeyPressed);
 
             modEventBus.addListener(RoadEditHandler::onRegisterKeyMappings);
             // A config save must reach the values this mod caches.
-            modEventBus.addListener((ModConfigEvent.Reloading event) -> {
-                Navigation.reloadConfiguredMode();
-                RoutePreferenceStore.load();
-            });
-            // Client setup runs after config is read, so this is where the configured travel mode
-            modEventBus.addListener((FMLClientSetupEvent event) -> {
-                Navigation.loadConfiguredMode();
-                RoutePreferenceStore.load();
-            });
+            modEventBus.addListener((ModConfigEvent.Reloading event) -> RoutePreferenceStore.load());
+            modEventBus.addListener((FMLClientSetupEvent event) -> RoutePreferenceStore.load());
             HowToGoConfig.registerClient(context);
 
             logInfo("[HowToGo] constructed");

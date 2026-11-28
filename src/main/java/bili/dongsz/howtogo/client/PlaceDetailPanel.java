@@ -142,11 +142,13 @@ public final class PlaceDetailPanel {
         int nameW = Math.max(1, innerW - STAR_BOX - 2);
         String name = PlaceText.ellipsis(font, place.name(), nameW);
 
-        // The address sits under the title rather than among the chips because it is a sentence, not a label. Coordinates are deliberately absent -- a road name is the more useful answer; PlaceAddressView caches the geometry, so this is a field read per frame.
+        // The address sits under the title rather than among the chips because it is a sentence, not a label.
         int addressY = titleY + LINE_HEIGHT + 2;
-        String address = PlaceAddressView.line(place.x(), place.z());
+        String address = PlaceAddressView.line(place);
+        List<String> addressLines = PlaceText.wrap(font, address, innerW);
+        int addressRowCount = Math.max(1, Math.min(2, addressLines.size()));
 
-        int chipsTop = addressY + LINE_HEIGHT + 3;
+        int chipsTop = addressY + addressRowCount * LINE_HEIGHT + 3;
         List<Chip> placeChips = chips(place, details);
 
         List<Control> controls = controls(options, place, deleteArmed);
@@ -266,8 +268,14 @@ public final class PlaceDetailPanel {
         graphics.drawString(font, name, innerX, titleY,
                 UiMotion.fade(UiTheme.textStrong(), UiMotion.stagger(0, open)), false);
         // The address is drawn in the secondary rank: it matters, but must not compete with the place's name for the first glance.
-        graphics.drawString(font, PlaceText.ellipsis(font, address, innerW), innerX, addressY,
-                UiMotion.fade(UiTheme.textSecondary(), UiMotion.stagger(1, open)), false);
+        for (int i = 0; i < addressRowCount; i++) {
+            String addrLine = addressLines.get(i);
+            if (i == addressRowCount - 1 && addressLines.size() > addressRowCount) {
+                addrLine = PlaceText.ellipsis(font, addrLine, innerW);
+            }
+            graphics.drawString(font, addrLine, innerX, addressY + i * LINE_HEIGHT,
+                    UiMotion.fade(UiTheme.textSecondary(), UiMotion.stagger(1, open)), false);
+        }
         for (Face face : faces) {
             String label = PlaceText.ellipsis(font, face.label(), Math.max(1, face.w() - 4));
             int textX = face.x() + Math.max(2, (face.w() - font.width(label)) / 2);
@@ -335,7 +343,9 @@ public final class PlaceDetailPanel {
      */
     public static int preferredHeight(Font font, int width, Destination place, PlaceDetails details) {
         int innerW = Math.max(1, width - PAD * 2);
-        int height = PAD + LINE_HEIGHT + 2 + LINE_HEIGHT + 3;
+        int addrLines = place == null ? 1
+                : Math.max(1, Math.min(2, PlaceText.lineCount(font, PlaceAddressView.line(place), innerW)));
+        int height = PAD + LINE_HEIGHT + 2 + addrLines * LINE_HEIGHT + 3;
         List<Chip> placeChips = place == null ? List.of() : chips(place, details);
         if (!placeChips.isEmpty()) {
             // Two lines is the most the chips ever get; the row count is measured because a chip's width depends on its text.

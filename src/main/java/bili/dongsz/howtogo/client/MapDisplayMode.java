@@ -46,8 +46,8 @@ public enum MapDisplayMode {
         return null;
     }
 
-    /** The mode in force when nothing is configured: HUD, the behaviour every existing player has. */
+    /** The mode in force when nothing is configured: Xaero's Minimap (falls back to HUD if unavailable). */
     public static MapDisplayMode defaultMode() {
-        return HUD;
+        return XAERO_MINIMAP;
     }
 }

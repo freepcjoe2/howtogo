@@ -1,8 +1,11 @@
 package bili.dongsz.howtogo.road;
 
+import bili.dongsz.howtogo.place.AdminDivision;
+
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -13,9 +16,11 @@ public final class RoadNetwork {
 
     private final Map<Integer, RoadNode> nodes = new HashMap<>();
     private final Map<Integer, RoadSegment> segments = new HashMap<>();
+    private final Map<Integer, AdminDivision> divisions = new LinkedHashMap<>();
     private int nextNodeId = 1;
     private int nextSegmentId = 1;
     private int nextRoadId = 1;
+    private int nextDivisionId = 1;
 
     /**
      * Bumped whenever a node or segment is added, removed or moved, so a geometry cache can tell the same network object from the same network, unchanged.
@@ -124,6 +129,50 @@ public final class RoadNetwork {
         return segments.size();
     }
 
+    public Collection<AdminDivision> divisions() {
+        return divisions.values();
+    }
+
+    public List<AdminDivision> divisionsSnapshot() {
+        return new ArrayList<>(divisions.values());
+    }
+
+    public AdminDivision division(int id) {
+        return divisions.get(id);
+    }
+
+    public int divisionCount() {
+        return divisions.size();
+    }
+
+    public int allocateDivisionId() {
+        return nextDivisionId++;
+    }
+
+    public void putDivision(AdminDivision division) {
+        if (division == null || division.id() <= 0) {
+            return;
+        }
+        divisions.put(division.id(), division);
+        nextDivisionId = Math.max(nextDivisionId, division.id() + 1);
+        revision++;
+    }
+
+    public boolean removeDivision(int id) {
+        boolean removed = divisions.remove(id) != null;
+        if (!removed) {
+            return false;
+        }
+        for (Map.Entry<Integer, AdminDivision> entry : divisions.entrySet()) {
+            AdminDivision child = entry.getValue();
+            if (child.parentId() == id) {
+                entry.setValue(child.withParentId(0));
+            }
+        }
+        revision++;
+        return true;
+    }
+
     public void putNode(RoadNode node) {
         nodes.put(node.id(), node);
         nextNodeId = Math.max(nextNodeId, node.id() + 1);
@@ -145,11 +194,15 @@ public final class RoadNetwork {
         c.nextNodeId = nextNodeId;
         c.nextSegmentId = nextSegmentId;
         c.nextRoadId = nextRoadId;
+        c.nextDivisionId = nextDivisionId;
         for (RoadNode n : nodes.values()) {
             c.nodes.put(n.id(), n.copy());
         }
         for (RoadSegment s : segments.values()) {
             c.segments.put(s.id(), s.copy());
+        }
+        for (AdminDivision d : divisions.values()) {
+            c.divisions.put(d.id(), d.copy());
         }
         return c;
     }
@@ -157,13 +210,19 @@ public final class RoadNetwork {
     public void replaceWith(RoadNetwork other) {
         nodes.clear();
         segments.clear();
+        divisions.clear();
         nextNodeId = other.nextNodeId;
         nextSegmentId = other.nextSegmentId;
+        nextRoadId = other.nextRoadId;
+        nextDivisionId = other.nextDivisionId;
         for (RoadNode n : other.nodes.values()) {
             nodes.put(n.id(), n.copy());
         }
         for (RoadSegment s : other.segments.values()) {
             segments.put(s.id(), s.copy());
+        }
+        for (AdminDivision d : other.divisions.values()) {
+            divisions.put(d.id(), d.copy());
         }
         revision++;
     }

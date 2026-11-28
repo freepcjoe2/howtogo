@@ -39,6 +39,9 @@ Start the server once to generate `[web_export]` in `config/howtogo-common.toml`
   # Upload RoadMapSnapshot JSON from config/howtogo/server/
   export_roads = true
 
+  # Include administrative divisions (chunk/polygon zones) and resolved POI addresses in roads.json
+  export_divisions = true
+
   # Optional region radius limit around (0,0), e.g. 16 = [-8192..8703]; 0 = unlimited
   max_tile_radius_regions = 0
 
@@ -86,11 +89,11 @@ All requests use `PUT` with TLS (`https://`) and these headers:
    - Nether-like ceiling dimensions (`hasCeiling = true`) automatically scan beneath the `y = 127` bedrock roof.
    - Recognizes both `minecraft:water` and modded/TerraFirmaCraft water fluids (`tfc:fluid/salt_water`, `spring_water`, `river_water`) with bathymetric shading.
 
-2. **Road Network** (`application/json; charset=utf-8`):
+2. **Road Network & Administrative Divisions** (`application/json; charset=utf-8`):
    ```http
    PUT {endpoint_url}/v1/dimensions/{dimSlug}/roads.json
    ```
-   - Standard `RoadMapSnapshot` v3 JSON (`nodes`, `segments`, `places`, `classes`, `bounds`, `stats`).
+   - Standard `RoadMapSnapshot` v3 JSON (`nodes`, `segments`, `places` with optional resolved `address`, `divisions` with chunk pairs `[[cx, cz], ...]` / polygon `points` / `color` / `levelId`, `classes`, `bounds`, `stats`).
 
 3. **Manifest** (`application/json; charset=utf-8`) — **always uploaded last**:
    ```http
@@ -124,7 +127,8 @@ All requests use `PUT` with TLS (`https://`) and these headers:
            "sha256": "...",
            "bytes": 12480,
            "nodes": 42,
-           "segments": 51
+           "segments": 51,
+           "divisions": 6
          }
        }
      ]
@@ -353,8 +357,29 @@ function drawWorldScene(ctx, view, tileImages, dim, roads, baseMapUrl) {
     }
   }
 
-  // 2) Overlay HowToGo roads and places from roads.json
+  // 2) Draw administrative divisions between terrain tiles and roads
   if (!roads) return;
+  for (const div of roads.divisions || []) {
+    ctx.fillStyle = `${div.color}38`;
+    for (const [cx, cz] of div.chunks || []) {
+      const sx = toScreenX(cx * 16);
+      const sy = toScreenY(cz * 16);
+      const sz = 16 * view.pixelsPerBlock;
+      if (sx + sz < 0 || sy + sz < 0 || sx > view.width || sy > view.height) continue;
+      ctx.fillRect(sx, sy, sz, sz);
+    }
+    if ((div.chunks || []).length === 0 && (div.points || []).length >= 3) {
+      ctx.beginPath();
+      ctx.moveTo(toScreenX(div.points[0][0]), toScreenY(div.points[0][1]));
+      for (let i = 1; i < div.points.length; i++) {
+        ctx.lineTo(toScreenX(div.points[i][0]), toScreenY(div.points[i][1]));
+      }
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  // 3) Overlay HowToGo roads and places from roads.json
   const classColors = Object.fromEntries(roads.classes.map(c => [c.id, c.color]));
   ctx.lineCap = "round";
   ctx.lineJoin = "round";

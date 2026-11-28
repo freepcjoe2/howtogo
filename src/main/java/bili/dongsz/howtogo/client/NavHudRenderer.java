@@ -39,29 +39,25 @@ public final class NavHudRenderer {
     private static final int MARGIN = 6;
     private static final int PADDING = 6;
     private static final int HEADER_HEIGHT = 12;
-    /** Side of the rotating mini-map. */
-    private static final int MAP_SIZE = 120;
-    /** The panel is exactly as wide as the map it holds, plus the padding either side of it. */
-    private static final int PANEL_WIDTH = MAP_SIZE + PADDING * 2;
     /** Left gutter of the readout, left clear for the turn arrow. */
     private static final int READOUT_TEXT_X = 26;
     /**
-     * Height of the readout block when nothing extra is being said: the rows down to the journey line, with room under them for the fallback hint.
+     * Height of the readout block when nothing extra is being said.
      */
-    private static final int READOUT_HEIGHT = 62;
+    private static final int READOUT_HEIGHT = 52;
     /**
-     * Height of the readout block while the narrator hint is up, which needs the two rows below the fallback one.
+     * Height of the readout block while the narrator hint is up.
      */
-    private static final int READOUT_HINT_HEIGHT = 84;
+    private static final int READOUT_HINT_HEIGHT = 74;
     /** Top of the narrator hint line inside the readout block. */
-    private static final int READOUT_HINT_Y = 61;
+    private static final int READOUT_HINT_Y = 51;
     /** The narrator hint is wrapped, and two lines is all the block has room for. */
     private static final int NARRATOR_HINT_LINES = 2;
     private static final int NARRATOR_HINT_LINE_HEIGHT = 11;
     private static final int CORNER_RADIUS = 4;
 
-    /** Half the world span the mini-map covers, in blocks. */
-    private static final double VIEW_RADIUS = 170.0;
+    /** Default half the world span the mini-map covers at 1.0x zoom, in blocks. */
+    private static final double BASE_VIEW_RADIUS = 170.0;
 
     /** Height of one line of the panel's font, for the label boxes. */
     private static final int LABEL_HEIGHT = 9;
@@ -159,77 +155,80 @@ public static void onRenderGui(RenderGuiEvent.Post event) {
         }
     }
 
+    private static int mapSize() {
+        return RoadConfig.hudMapSize();
+    }
+
+    private static double viewRadius() {
+        return BASE_VIEW_RADIUS / RoadConfig.hudMapZoom();
+    }
+
     private static void drawPanel(GuiGraphics graphics, Minecraft mc, NavHudReadout readout) {
+        int mapSize = mapSize();
+        int panelWidth = mapSize + PADDING * 2;
         int screenWidth = mc.getWindow().getGuiScaledWidth();
-        int panelHeight = panelHeight(readout);
+        int panelHeight = panelHeight(readout, mapSize);
         // Floored at MARGIN so a very narrow window cannot push the panel off the left edge.
-        int panelX = Math.max(MARGIN, screenWidth - PANEL_WIDTH - MARGIN);
+        int panelX = Math.max(MARGIN, screenWidth - panelWidth - MARGIN);
         int panelY = MARGIN;
 
         // The card slides up into its corner while it arrives, and the push is taken here rather than in draw(): draw() is where the frame decides the panel is gone, and a push taken before that early return would have to be unwound. Vertical only -- the panel hangs beside Xaero's own map, and a card coming in sideways would fight that layout. HudDraw beginBlock inside the mini-map pushes its own pose; the matrix nests.
         UiMotion.pushFrame(graphics, 0.0F, (1.0F - open) * UiMotion.HUD_RISE);
 
         // The theme's sheet colour with a soft edge, drawn as rounded spans so the corners are not a raw rectangle. The sheet is translucent in both styles -- over the world it has to be, or the panel would be a hole punched in the scene. The fade is applied to the theme's colour rather than a second copy of it.
-        fillRounded(graphics, panelX, panelY, panelX + PANEL_WIDTH, panelY + panelHeight,
+        fillRounded(graphics, panelX, panelY, panelX + panelWidth, panelY + panelHeight,
                 CORNER_RADIUS, UiMotion.fade(UiTheme.panel(), open));
-        outlineRounded(graphics, panelX, panelY, panelX + PANEL_WIDTH, panelY + panelHeight,
+        outlineRounded(graphics, panelX, panelY, panelX + panelWidth, panelY + panelHeight,
                 CORNER_RADIUS, UiMotion.fade(UiTheme.panelEdge(), open));
 
         int contentX = panelX + PADDING;
         int headerY = panelY + PADDING;
-        drawHeader(graphics, mc, contentX, headerY, readout);
+        drawHeader(graphics, mc, contentX, headerY, mapSize, readout);
 
         int mapX = contentX;
         int mapY = headerY + HEADER_HEIGHT;
-        graphics.fill(mapX - 1, mapY - 1, mapX + MAP_SIZE + 1, mapY + MAP_SIZE + 1,
+        graphics.fill(mapX - 1, mapY - 1, mapX + mapSize + 1, mapY + mapSize + 1,
                 UiMotion.fade(UiTheme.panelEdge(), open));
-        graphics.fill(mapX, mapY, mapX + MAP_SIZE, mapY + MAP_SIZE,
+        graphics.fill(mapX, mapY, mapX + mapSize, mapY + mapSize,
                 UiMotion.fade(UiTheme.mapBackdrop(), open));
-        drawMiniMap(graphics, mc, mapX, mapY);
+        drawMiniMap(graphics, mc, mapX, mapY, mapSize, viewRadius());
 
-        drawInfo(graphics, mc, contentX, mapY + MAP_SIZE + PADDING, readout);
+        drawInfo(graphics, mc, contentX, mapY + mapSize + PADDING, mapSize, readout);
 
         // Last, and unconditional within this method: every nothing-to-draw exit is taken in draw() before drawPanel is entered, so this pairing cannot be skipped.
         UiMotion.popFrame(graphics);
     }
 
     /**
-     * Height of the whole panel. The map and the header are fixed; the readout under them is as tall as what it actually holds.
-     * Only the narrator hint's two rows are ever in doubt, so the panel keeps its usual shape unless that hint is shown rather than carrying two empty rows all session. The readout carries that fact so the height and the note cannot disagree.
+     * Height of the whole panel. The map is sized by config; the readout under it is as tall as what it actually holds.
      */
-    private static int panelHeight(NavHudReadout readout) {
+    private static int panelHeight(NavHudReadout readout, int mapSize) {
         int readoutHeight = readout.narratorHint() != null ? READOUT_HINT_HEIGHT : READOUT_HEIGHT;
-        return PADDING * 2 + HEADER_HEIGHT + MAP_SIZE + readoutHeight;
+        return PADDING * 2 + HEADER_HEIGHT + mapSize + readoutHeight;
     }
 
-    private static void drawHeader(GuiGraphics graphics, Minecraft mc, int x, int y,
+    private static void drawHeader(GuiGraphics graphics, Minecraft mc, int x, int y, int mapSize,
                                    NavHudReadout readout) {
         if (readout.destinationName() == null) {
             return;
         }
-        // Always the destination. Leading with the road the player is standing on reads as reporting a position the player never asked about, and the road being entered is named on the instruction line below.
         String label = readout.headerLabel();
-        // The mode shares this row rather than the readout below: the readout is already tight on width at this panel size, and the mode belongs next to the heading, not at the end of a sentence that may not fit.
-        String mode = readout.modeLabel();
-        int modeWidth = mc.font.width(mode);
-        graphics.drawString(mc.font, mc.font.plainSubstrByWidth(label, MAP_SIZE - modeWidth - 6),
+        graphics.drawString(mc.font, mc.font.plainSubstrByWidth(label, mapSize),
                 x, y, UiMotion.fade(UiTheme.header(), open), false);
-        graphics.drawString(mc.font, mode, x + MAP_SIZE - modeWidth, y,
-                UiMotion.fade(UiTheme.accent(), open), false);
     }
 
     // ------------------------------------------------------------------ mini-map
 
     /**
      * The rotating mini-map: the roads and rails, the transit line strokes, the route and the places.
-     * No transit line names are drawn: a line's name is a fixed-size capsule and this map is 120 pixels across, so a plate that fits at all covers a large share of the ground the map exists to show. The two big maps keep their plates; this pass draws the lines themselves as strokes.
      */
-    private static void drawMiniMap(GuiGraphics graphics, Minecraft mc, int mapX, int mapY) {
+    private static void drawMiniMap(GuiGraphics graphics, Minecraft mc, int mapX, int mapY,
+                                    int mapSize, double viewRadius) {
         double playerX = mc.player.getX();
         double playerZ = mc.player.getZ();
-        double scale = MAP_SIZE / (VIEW_RADIUS * 2.0);
-        double centerX = mapX + MAP_SIZE / 2.0;
-        double centerY = mapY + MAP_SIZE / 2.0;
+        double scale = mapSize / (viewRadius * 2.0);
+        double centerX = mapX + mapSize / 2.0;
+        double centerY = mapY + mapSize / 2.0;
 
         // Rotate so the direction the player faces points up, as navigation apps do. Minecraft yaw 0 faces south (+Z); rotating world deltas by (PI - yaw) sends that forward vector to screen (0, -1).
         double theta = Math.PI - Math.toRadians(mc.player.getYRot());
@@ -238,8 +237,8 @@ public static void onRenderGui(RenderGuiEvent.Post event) {
 
         double minX = mapX;
         double minY = mapY;
-        double maxX = mapX + MAP_SIZE;
-        double maxY = mapY + MAP_SIZE;
+        double maxX = mapX + mapSize;
+        double maxY = mapY + mapSize;
 
         // Everything in this block is geometry rather than a theme colour, so its share of the fade is the alpha each emitter already takes. Rounded rather than truncated, so a half-open panel's map is not a shade darker than the sheet around it.
         int solid = (int) (0xFF * open + 0.5F);
@@ -250,7 +249,7 @@ public static void onRenderGui(RenderGuiEvent.Post event) {
         HudDraw.VertexSink last = drawing.sink;
 
         // The map is rotated to the player's heading, so a corner is sqrt(2) times its half-width away in world blocks; the guard has to cover the corners. At the old bound of half-width plus forty, a road visible in a corner was thrown away for being too far from the player.
-        double reach = VIEW_RADIUS * Math.sqrt(2.0) + 8;
+        double reach = viewRadius * Math.sqrt(2.0) + 8;
         // The same projection the old per-edge loops did, as one affine map, so the stroke pass can join each road's bends instead of leaving a notch at every one.
         double m00 = cos * scale;
         double m01 = -sin * scale;
@@ -306,13 +305,13 @@ public static void onRenderGui(RenderGuiEvent.Post event) {
         }
 
         drawMiniMapLabels(graphics, mc, network, playerX, playerZ, cos, sin, scale, centerX, centerY,
-                minX, minY, maxX, maxY);
+                viewRadius, minX, minY, maxX, maxY);
 
         // North indicator: with the map rotated to the player's heading, up is not north.
         double northX = sin;
         double northY = -cos;
-        double markerX = centerX + northX * (MAP_SIZE / 2.0 - 7);
-        double markerY = centerY + northY * (MAP_SIZE / 2.0 - 7);
+        double markerX = centerX + northX * (mapSize / 2.0 - 7);
+        double markerY = centerY + northY * (mapSize / 2.0 - 7);
         if (markerX >= minX && markerX <= maxX && markerY >= minY && markerY <= maxY) {
             drawNorthMarker(graphics, mc, markerX, markerY);
         }
@@ -328,7 +327,8 @@ public static void onRenderGui(RenderGuiEvent.Post event) {
     private static void drawMiniMapLabels(GuiGraphics graphics, Minecraft mc, RoadNetwork network,
                                           double playerX, double playerZ, double cos, double sin,
                                           double scale, double centerX, double centerY,
-                                          double minX, double minY, double maxX, double maxY) {
+                                          double viewRadius, double minX, double minY,
+                                          double maxX, double maxY) {
         List<double[]> placed = new ArrayList<>();
         RoadChains.Grouping grouping = RoadChains.cachedGrouping(network);
         for (RoadSegment segment : network.segments()) {
@@ -337,7 +337,7 @@ public static void onRenderGui(RenderGuiEvent.Post event) {
                 continue;
             }
             double[] mid = segment.midpoint();
-            if (Math.abs(mid[0] - playerX) > VIEW_RADIUS || Math.abs(mid[1] - playerZ) > VIEW_RADIUS) {
+            if (Math.abs(mid[0] - playerX) > viewRadius || Math.abs(mid[1] - playerZ) > viewRadius) {
                 continue;
             }
             if (!grouping.carriesLabel(segment)) {
@@ -420,7 +420,7 @@ public static void onRenderGui(RenderGuiEvent.Post event) {
      * The readout under the map, drawn from the value both layouts share.
      * The three branches are the readout's three answers: the arrival banner, the absence of a route, then the live trip. The two dead readings draw a straight arrow in their status colour, keeping the marker in the same cell so the block does not move when the state changes.
      */
-    private static void drawInfo(GuiGraphics graphics, Minecraft mc, int x, int y,
+    private static void drawInfo(GuiGraphics graphics, Minecraft mc, int x, int y, int mapSize,
                                  NavHudReadout readout) {
         Font font = mc.font;
         if (readout.destinationName() == null) {
@@ -440,11 +440,11 @@ public static void onRenderGui(RenderGuiEvent.Post event) {
             graphics.drawString(font, readout.noRouteLine(),
                     x + READOUT_TEXT_X, y + 6, UiMotion.fade(readout.arrowColor(), open), false);
         } else {
-            drawRouteReadout(graphics, mc, x, y, readout);
+            drawRouteReadout(graphics, mc, x, y, mapSize, readout);
         }
 
         // Last, and text, so nothing follows it through the quad consumer the arrow opened.
-        drawNarratorHint(graphics, font, x, y + READOUT_HINT_Y, readout);
+        drawNarratorHint(graphics, font, x, y + READOUT_HINT_Y, mapSize, readout);
     }
 
     /**
@@ -452,7 +452,7 @@ public static void onRenderGui(RenderGuiEvent.Post event) {
      * Transit and turn used to be two methods, each finding its own words and number; that work is in NavHudReadout now, and the only difference left is the marker at the left -- a stop square for a transit cue, a turn arrow otherwise. One row layout, so the two cannot drift into different spacing.
      */
     private static void drawRouteReadout(GuiGraphics graphics, Minecraft mc, int x, int y,
-                                         NavHudReadout readout) {
+                                         int mapSize, NavHudReadout readout) {
         Font font = mc.font;
         if (readout.transit()) {
             // A square rather than an arrow: an arrow would claim a junction, and there is no junction being asked about -- the marker says a stop and nothing more.
@@ -466,30 +466,23 @@ public static void onRenderGui(RenderGuiEvent.Post event) {
         graphics.drawString(font, readout.distance(), x + READOUT_TEXT_X, y + 2,
                 UiMotion.fade(UiTheme.textStrong(), open), false);
         graphics.drawString(font,
-                font.plainSubstrByWidth(readout.instruction(), MAP_SIZE - READOUT_TEXT_X - 2),
+                font.plainSubstrByWidth(readout.instruction(), mapSize - READOUT_TEXT_X - 2),
                 x + READOUT_TEXT_X, y + 14, UiMotion.fade(UiTheme.textSecondary(), open), false);
 
-        drawTripProgress(graphics, font, x, y, y + 30, readout);
+        drawTripProgress(graphics, font, x, y, y + 30, mapSize, readout);
     }
 
     /**
-     * The progress bar, the remaining line and the walking-fallback note: everything under the instruction, drawn from the one readout value so the live readings cannot report the trip differently.
+     * The progress bar and remaining time/distance under the instruction.
      */
     private static void drawTripProgress(GuiGraphics graphics, Font font, int x, int y, int barY,
-                                         NavHudReadout readout) {
+                                         int mapSize, NavHudReadout readout) {
         // The bar is fed the eased fraction rather than the readout's own: trip progress moves in steps, and a bar that jumped by those steps would read as a counter instead of a journey.
-        NavHudShapes.drawProgressBar(graphics, x, barY, MAP_SIZE, 5,
+        NavHudShapes.drawProgressBar(graphics, x, barY, mapSize, 5,
                 smoothProgress(readout.progress()));
 
         int color = readout.offRoute() ? UiTheme.warn() : UiTheme.textSecondary();
         graphics.drawString(font, readout.remaining(), x, barY + 9, UiMotion.fade(color, open), false);
-
-        // Why this is a walking route when another mode is selected.
-        String fallback = readout.fallbackHint();
-        if (fallback != null) {
-            graphics.drawString(font, font.plainSubstrByWidth(fallback, MAP_SIZE),
-                    x, barY + 20, UiMotion.fade(UiTheme.warn(), open), false);
-        }
     }
 
     // ----------------------------------------------------------------- progress
@@ -516,12 +509,12 @@ public static void onRenderGui(RenderGuiEvent.Post event) {
      * Only a speech engine that failed to load causes this, so it is rare -- but a toggle that looks on and produces nothing reads as a broken feature, and the log is not where a player looks. Wrapped rather than clipped: it is worded to fit one line at the panel's width, and the second line is there so a longer translation cannot be cut in half.
      * The note is part of the readout value because the panel's height depends on whether the rows exist; the wrapping stays here because the panel's width decides where they break.
      */
-    private static void drawNarratorHint(GuiGraphics graphics, Font font, int x, int y,
+    private static void drawNarratorHint(GuiGraphics graphics, Font font, int x, int y, int mapSize,
                                          NavHudReadout readout) {
         if (readout.narratorHint() == null) {
             return;
         }
-        List<FormattedCharSequence> lines = font.split(readout.narratorHint(), MAP_SIZE);
+        List<FormattedCharSequence> lines = font.split(readout.narratorHint(), mapSize);
         int count = Math.min(NARRATOR_HINT_LINES, lines.size());
         for (int i = 0; i < count; i++) {
             graphics.drawString(font, lines.get(i), x, y + i * NARRATOR_HINT_LINE_HEIGHT,

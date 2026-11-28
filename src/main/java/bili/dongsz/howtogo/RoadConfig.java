@@ -8,11 +8,12 @@ import bili.dongsz.howtogo.client.HudAnchor;
 import bili.dongsz.howtogo.client.MapDisplayMode;
 import bili.dongsz.howtogo.client.RoadLabelStyle;
 import bili.dongsz.howtogo.client.UiTheme;
+import bili.dongsz.howtogo.place.AddressFormatMode;
+import bili.dongsz.howtogo.place.AddressQueryMode;
 import bili.dongsz.howtogo.road.ColorHex;
 import bili.dongsz.howtogo.road.RoadClass;
 import bili.dongsz.howtogo.route.RoutePreference;
 import bili.dongsz.howtogo.route.RoutePreferences;
-import bili.dongsz.howtogo.route.TravelMode;
 import bili.dongsz.howtogo.transit.TransitLine;
 import net.minecraftforge.common.ForgeConfigSpec;
 
@@ -137,11 +138,12 @@ public final class RoadConfig {
     private static final ForgeConfigSpec.EnumValue<HudAnchor> COMPACT_HUD_ANCHOR;
     private static final ForgeConfigSpec.IntValue COMPACT_HUD_OFFSET_X;
     private static final ForgeConfigSpec.IntValue COMPACT_HUD_OFFSET_Y;
-    private static final ForgeConfigSpec.ConfigValue<String> DEFAULT_TRAVEL_MODE;
+    private static final ForgeConfigSpec.DoubleValue GUI_MAP_SCALE;
+    private static final ForgeConfigSpec.IntValue HUD_MAP_SIZE;
+    private static final ForgeConfigSpec.DoubleValue HUD_MAP_ZOOM;
     private static final ForgeConfigSpec.ConfigValue<String> ROUTE_PREFERENCE;
     private static final ForgeConfigSpec.ConfigValue<List<? extends String>> AVOID_ROAD_CLASSES;
     private static final ForgeConfigSpec.BooleanValue PREFER_MAJOR_ROADS;
-    private static final ForgeConfigSpec.BooleanValue FALL_BACK_TO_WALKING_WHEN_SLOWER;
     private static final ForgeConfigSpec.BooleanValue TRANSIT_MIXED;
     private static final ForgeConfigSpec.DoubleValue TRANSIT_WAIT_SECONDS;
     private static final ForgeConfigSpec.BooleanValue TRANSIT_BOARD_ONLY;
@@ -160,8 +162,8 @@ public final class RoadConfig {
     private static final ForgeConfigSpec.IntValue CREATE_TRACK_CHUNKS_PER_SECOND;
     private static final ForgeConfigSpec.BooleanValue DEBUG_LOG;
     private static final ForgeConfigSpec.BooleanValue LOG_INFO;
-    private static final ForgeConfigSpec.BooleanValue WEBMAP_AUTO_START;
-    private static final ForgeConfigSpec.IntValue WEBMAP_PORT;
+    private static final ForgeConfigSpec.EnumValue<AddressFormatMode> ADDRESS_FORMAT_MODE;
+    private static final ForgeConfigSpec.EnumValue<AddressQueryMode> ADDRESS_QUERY_MODE;
 
     static {
         ForgeConfigSpec.Builder builder = new ForgeConfigSpec.Builder();
@@ -254,22 +256,18 @@ public final class RoadConfig {
         MAP_DISPLAY_MODE = builder.comment(
                         "Where the map half of navigation is drawn.",
                         "",
-                        "\"hud\" -- the default -- draws it in this mod's own navigation panel: a card",
-                        "in the corner of the screen holding a small rotating map with the roads, the",
-                        "route, the turn markers and the destination on it, and the trip readout under",
-                        "it. This is the panel the mod has always had, and it works with nothing else",
-                        "installed.",
+                        "\"xaero_minimap\" -- the default -- draws the route, the turn markers and the",
+                        "destination over Xaero's Minimap, and this mod's HUD keeps only a small card",
+                        "carrying what a map cannot show -- the turn arrow, the distance to the turn,",
+                        "what is left of the trip and the progress bar.",
                         "",
-                        "\"xaero_minimap\" draws the map half on Xaero's Minimap instead: the route, the",
-                        "turn markers and the destination are drawn over its map, and this mod's HUD",
-                        "keeps only a small card carrying what a map cannot show -- the turn arrow, the",
-                        "distance to the turn, what is left of the trip and the progress bar.",
+                        "\"hud\" draws it in this mod's own navigation panel: a card in the corner of",
+                        "the screen holding a small rotating map with the roads, the route, the turn",
+                        "markers and the destination on it, and the trip readout under it.",
                         "",
-                        "The second answer needs Xaero's Minimap (id \"xaerominimap\") installed and",
+                        "\"xaero_minimap\" needs Xaero's Minimap (id \"xaerominimap\") installed and",
                         "this build compiled against it. If either is missing, or if registering with",
-                        "it fails, the first answer is used instead and one line in the log says what",
-                        "was missing -- so a player who selects it and sees the panel keep its map can",
-                        "find out why.",
+                        "it fails, \"hud\" is used instead and one line in the log says what was missing.",
                         "",
                         "This is a client setting: nothing here is sent to a server and nothing in the",
                         "world changes. On NeoForge a change takes effect on the next frame; the Fabric",
@@ -326,6 +324,22 @@ public final class RoadConfig {
                 .translation("howtogo.configuration.compact_hud_offset_y")
                 .defineInRange("compact_hud_offset_y", 0, -200, 200);
 
+        GUI_MAP_SCALE = builder.comment(
+                        "Scale multiplier for the in-game map panel size on the main screen and",
+                        "destination picker (0.7 to 1.8).")
+                .translation("howtogo.configuration.gui_map_scale")
+                .defineInRange("gui_map_scale", 1.0, 0.7, 1.8);
+
+        HUD_MAP_SIZE = builder.comment(
+                        "Width and height of the HUD panel minimap in pixels when using HUD display mode.")
+                .translation("howtogo.configuration.hud_map_size")
+                .defineInRange("hud_map_size", 120, 80, 240);
+
+        HUD_MAP_ZOOM = builder.comment(
+                        "Zoom multiplier for the HUD panel minimap (higher zooms in, lower shows more area).")
+                .translation("howtogo.configuration.hud_map_zoom")
+                .defineInRange("hud_map_zoom", 1.0, 0.25, 4.0);
+
         STATION_SNAP_BLOCKS = builder.comment(
                         "How close to a stop of the journey still counts as being at that stop, in",
                         "blocks. A station is a place and not a point: the platform a player waits on can",
@@ -362,12 +376,6 @@ public final class RoadConfig {
                 .translation("howtogo.configuration.walk_offroad_blocks")
                 .defineInRange("walk_offroad_blocks", 32.0, 0.0, 256.0);
 
-        DEFAULT_TRAVEL_MODE = builder.comment(
-                        "Travel mode navigation starts in, and the one the estimates are made for.",
-                        "Valid ids: \"walk\" and \"transit\".")
-                .translation("howtogo.configuration.default_travel_mode")
-                .define("default_travel_mode", TravelMode.WALK.id());
-
         ROUTE_PREFERENCE = builder.comment(
                         "What a best route means.",
                         "\"fastest_time\" weighs every road by the pace the mode makes on it;",
@@ -392,14 +400,6 @@ public final class RoadConfig {
                         "reason the player could see on the map.")
                 .translation("howtogo.configuration.prefer_major_roads")
                 .define("prefer_major_roads", false);
-
-        FALL_BACK_TO_WALKING_WHEN_SLOWER = builder.comment(
-                        "Whether a trip whose chosen mode comes out slower than walking, or finds no",
-                        "route at all, is planned on foot instead, with the readout saying so.",
-                        "A public transport journey that exists is never replaced this way: the walk",
-                        "is offered as an alternative, not as a substitution.")
-                .translation("howtogo.configuration.fall_back_to_walking_when_slower")
-                .define("fall_back_to_walking_when_slower", true);
 
         TRANSIT_MIXED = builder.comment(
                         "Whether public transport mixes walking and lines.",
@@ -535,30 +535,25 @@ public final class RoadConfig {
                 .translation("howtogo.configuration.log_info")
                 .define("log_info", true);
 
-        WEBMAP_AUTO_START = builder.comment(
-                        "Whether the browser map's local server is started as soon as a world is",
-                        "loaded, rather than waiting for the /howtogo webmap command.",
-                        "It listens on the two loopback addresses only -- 127.0.0.1 and ::1 -- and",
-                        "there is deliberately no key that widens that to the network, so this is not",
-                        "a switch about exposure, only about whether the port is open before the player",
-                        "asks for it. Off by default: a mod that opens a listening socket without being",
-                        "asked is a mod that shows up in a firewall list nobody asked for.")
-                .translation("howtogo.configuration.webmap_auto_start")
-                .define("webmap_auto_start", false);
+        ADDRESS_FORMAT_MODE = builder.comment(
+                        "How a place's real-life address is formatted: auto (locale-based), western (comma-separated), or eastern (large-to-small hierarchy).")
+                .translation("howtogo.configuration.address_format_mode")
+                .defineEnum("address_format_mode", AddressFormatMode.defaultMode());
 
-        WEBMAP_PORT = builder.comment(
-                        "The port the browser map is served on: http://127.0.0.1:<port>/",
-                        "If it is taken, the nine ports above it are tried in turn and the address",
-                        "actually bound is the one written into the chat message, so a bookmark can be",
-                        "kept correct after a fallback. Set it to something memorable rather than to",
-                        "something free: the port is a thing a player types.")
-                .translation("howtogo.configuration.webmap_port")
-                .defineInRange("webmap_port", 7573, 1024, 65535);
+        ADDRESS_QUERY_MODE = builder.comment(
+                        "How destination search interprets multi-part address queries: flexible (all styles), comma (small-to-large), or hierarchy (large-to-small).")
+                .translation("howtogo.configuration.address_query_mode")
+                .defineEnum("address_query_mode", AddressQueryMode.defaultMode());
 
         SPEC = builder.build();
     }
 
     private RoadConfig() {
+    }
+
+    /** Whether the Forge client configuration has loaded and its values can be read. */
+    public static boolean isLoaded() {
+        return SPEC.isLoaded();
     }
 
     /**
@@ -579,6 +574,9 @@ public final class RoadConfig {
 
     /** Tolerance for the given class, falling back to a sane value before configs have loaded. */
     public static double onRoadTolerance(RoadClass roadClass) {
+        if (!SPEC.isLoaded()) {
+            return defaultTolerance(roadClass);
+        }
         ForgeConfigSpec.DoubleValue value = ON_ROAD_TOLERANCE.get(roadClass);
         if (value == null) {
             return defaultTolerance(roadClass);
@@ -631,15 +629,27 @@ public final class RoadConfig {
         return Map.copyOf(colours);
     }
 
-    /**
-     * Configured starting travel mode, or null while the config has not been read.
-     * Null rather than a default so the caller can tell "not read" from "says walk", and re-read once the value exists instead of pinning the default.
-     */
-    public static TravelMode defaultTravelMode() {
+    public static double guiMapScale() {
         try {
-            return TravelMode.byId(DEFAULT_TRAVEL_MODE.get());
+            return GUI_MAP_SCALE.get();
         } catch (IllegalStateException notLoadedYet) {
-            return null;
+            return 1.0;
+        }
+    }
+
+    public static int hudMapSize() {
+        try {
+            return HUD_MAP_SIZE.get();
+        } catch (IllegalStateException notLoadedYet) {
+            return 120;
+        }
+    }
+
+    public static double hudMapZoom() {
+        try {
+            return HUD_MAP_ZOOM.get();
+        } catch (IllegalStateException notLoadedYet) {
+            return 1.0;
         }
     }
 
@@ -684,17 +694,11 @@ public final class RoadConfig {
         }
     }
 
-    /** Whether a slower-than-walking trip is replanned on foot; on before the config loads. */
-    public static boolean fallBackToWalkingWhenSlower() {
-        try {
-            return FALL_BACK_TO_WALKING_WHEN_SLOWER.get();
-        } catch (IllegalStateException notLoadedYet) {
-            return true;
-        }
-    }
-
     /** Whether public transport may mix walking and lines; on before the config loads. */
     public static boolean transitMixed() {
+        if (!SPEC.isLoaded()) {
+            return true;
+        }
         try {
             return TRANSIT_MIXED.get();
         } catch (IllegalStateException notLoadedYet) {
@@ -706,6 +710,9 @@ public final class RoadConfig {
      * Seconds of waiting one boarding of a service costs, or the declared default before the config is read.
      */
     public static double transitWaitSeconds() {
+        if (!SPEC.isLoaded()) {
+            return 60.0;
+        }
         try {
             return TRANSIT_WAIT_SECONDS.get();
         } catch (IllegalStateException notLoadedYet) {
@@ -776,6 +783,9 @@ public final class RoadConfig {
      * Inside this radius of any stop the journey calls at -- a platform, a second platform, the forecourt -- the player is at the station, not off the route.
      */
     public static double stationSnapBlocks() {
+        if (!SPEC.isLoaded()) {
+            return 32.0;
+        }
         try {
             return STATION_SNAP_BLOCKS.get();
         } catch (IllegalStateException notLoadedYet) {
@@ -785,6 +795,9 @@ public final class RoadConfig {
 
     // How far a walker may cross open country between two road ends, in blocks; the first and last
     public static double walkOffroadBlocks() {
+        if (!SPEC.isLoaded()) {
+            return 32.0;
+        }
         try {
             return WALK_OFFROAD_BLOCKS.get();
         } catch (IllegalStateException notLoadedYet) {
@@ -924,21 +937,19 @@ public final class RoadConfig {
         }
     }
 
-    /** The port the browser map asks for, or the declared default before the config is read. */
-    public static int webMapPort() {
+    public static AddressFormatMode addressFormatMode() {
         try {
-            return WEBMAP_PORT.get();
+            return ADDRESS_FORMAT_MODE.get();
         } catch (IllegalStateException notLoadedYet) {
-            return 7573;
+            return AddressFormatMode.defaultMode();
         }
     }
 
-    /** Whether the browser map's server starts with the first world loaded; off before the config loads. */
-    public static boolean webMapAutoStart() {
+    public static AddressQueryMode addressQueryMode() {
         try {
-            return WEBMAP_AUTO_START.get();
+            return ADDRESS_QUERY_MODE.get();
         } catch (IllegalStateException notLoadedYet) {
-            return false;
+            return AddressQueryMode.defaultMode();
         }
     }
 
@@ -972,12 +983,16 @@ public final class RoadConfig {
         write(COMPACT_HUD_OFFSET_Y, clamp(pixels, -200, 200));
     }
 
-    public static void setDefaultTravelMode(TravelMode mode) {
-        write(DEFAULT_TRAVEL_MODE, (mode == null ? TravelMode.WALK : mode).id());
+    public static void setGuiMapScale(double scale) {
+        write(GUI_MAP_SCALE, clamp(scale, 0.7, 1.8));
     }
 
-    public static void setFallBackToWalkingWhenSlower(boolean on) {
-        write(FALL_BACK_TO_WALKING_WHEN_SLOWER, on);
+    public static void setHudMapSize(int pixels) {
+        write(HUD_MAP_SIZE, clamp(pixels, 80, 240));
+    }
+
+    public static void setHudMapZoom(double zoom) {
+        write(HUD_MAP_ZOOM, clamp(zoom, 0.25, 4.0));
     }
 
     public static void setTransitMixed(boolean on) {
@@ -1000,12 +1015,28 @@ public final class RoadConfig {
         write(CREATE_TRAIN_TRACKS, on);
     }
 
-    public static void setWebMapAutoStart(boolean on) {
-        write(WEBMAP_AUTO_START, on);
-    }
-
     public static void setLogInfo(boolean on) {
         write(LOG_INFO, on);
+    }
+
+    public static void setVoiceAnnouncements(boolean on) {
+        write(VOICE_ANNOUNCEMENTS, on);
+    }
+
+    public static void setTransitBoardOnly(boolean on) {
+        write(TRANSIT_BOARD_ONLY, on);
+    }
+
+    public static void setStraightAnnouncements(boolean on) {
+        write(STRAIGHT_ANNOUNCEMENTS, on);
+    }
+
+    public static void setAddressFormatMode(AddressFormatMode mode) {
+        write(ADDRESS_FORMAT_MODE, mode == null ? AddressFormatMode.defaultMode() : mode);
+    }
+
+    public static void setAddressQueryMode(AddressQueryMode mode) {
+        write(ADDRESS_QUERY_MODE, mode == null ? AddressQueryMode.defaultMode() : mode);
     }
 
     /**

@@ -137,6 +137,9 @@ public final class PlaceStorage {
                     if (value.updatedAt() != 0L) {
                         out.updatedAt = value.updatedAt();
                     }
+                    if (!value.address().isEmpty()) {
+                        out.address = toAddressDto(value.address());
+                    }
                     dto.details.add(out);
                 }
             }
@@ -188,9 +191,38 @@ public final class PlaceStorage {
 
     private static PlaceDetails toDetails(DetailsDto entry) {
         List<String> tags = entry.tags == null ? List.of() : entry.tags;
+        PlaceAddressRecord address = entry.address == null
+                ? PlaceAddressRecord.EMPTY
+                : PlaceAddressRecord.of(entry.address.streetNumber, entry.address.street,
+                        entry.address.district, entry.address.city,
+                        entry.address.province, entry.address.region);
         return PlaceDetails.of(entry.description, tags, categoryOf(entry.category), entry.favorite)
                 .withUpdatedAt(Math.max(0L, entry.updatedAt))
+                .withAddress(address)
                 .normalize();
+    }
+
+    private static AddressDto toAddressDto(PlaceAddressRecord addr) {
+        AddressDto out = new AddressDto();
+        if (!addr.streetNumber().isBlank()) {
+            out.streetNumber = addr.streetNumber();
+        }
+        if (!addr.street().isBlank()) {
+            out.street = addr.street();
+        }
+        if (!addr.district().isBlank()) {
+            out.district = addr.district();
+        }
+        if (!addr.city().isBlank()) {
+            out.city = addr.city();
+        }
+        if (!addr.province().isBlank()) {
+            out.province = addr.province();
+        }
+        if (!addr.region().isBlank()) {
+            out.region = addr.region();
+        }
+        return out;
     }
 
     /**
@@ -230,5 +262,15 @@ public final class PlaceStorage {
         JsonElement category;
         boolean favorite;
         long updatedAt;
+        AddressDto address;
+    }
+
+    private static final class AddressDto {
+        String streetNumber;
+        String street;
+        String district;
+        String city;
+        String province;
+        String region;
     }
 }

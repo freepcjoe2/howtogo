@@ -3,23 +3,27 @@
 package bili.dongsz.howtogo;
 
 import bili.dongsz.howtogo.api.SelfChecks;
+import bili.dongsz.howtogo.client.AdminDivisionScreen;
 import bili.dongsz.howtogo.client.DestinationScreen;
 import bili.dongsz.howtogo.client.MapDataScreen;
 import bili.dongsz.howtogo.client.MapDataTransfer;
 import bili.dongsz.howtogo.client.MapImportScreen;
+import bili.dongsz.howtogo.client.Narration;
 import bili.dongsz.howtogo.client.Navigation;
+import bili.dongsz.howtogo.client.PlaceAddressView;
 import bili.dongsz.howtogo.client.RoadStore;
 import bili.dongsz.howtogo.client.RoadSyncClient;
 import bili.dongsz.howtogo.client.Screens;
 import bili.dongsz.howtogo.client.SelfTest;
 import bili.dongsz.howtogo.client.WorldFiles;
+import bili.dongsz.howtogo.place.AdminDivision;
+import bili.dongsz.howtogo.place.ResolvedPlaceAddress;
 import bili.dongsz.howtogo.road.RoadNetwork;
-import bili.dongsz.howtogo.road.RoadSegment;
 import bili.dongsz.howtogo.route.Destination;
-import bili.dongsz.howtogo.route.TravelMode;
-import bili.dongsz.howtogo.webmap.WebMapService;
+import bili.dongsz.howtogo.store.RoutePreferenceStore;
 import bili.dongsz.howtogo.worlddata.WorldArchive;
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
@@ -96,38 +100,47 @@ public final class HowToGoCommand {
                         .executes(HowToGoCommand::mapImportOpen)
                         .then(Commands.argument("archive", StringArgumentType.greedyString())
                                 .executes(HowToGoCommand::mapImportFile)))
-                .then(Commands.literal("webmap")
-                        .executes(HowToGoCommand::webMapStart)
-                        .then(Commands.literal("start")
-                                .executes(HowToGoCommand::webMapStart))
-                        .then(Commands.literal("stop")
-                                .executes(HowToGoCommand::webMapStop))
-                        .then(Commands.literal("status")
-                                .executes(HowToGoCommand::webMapStatus)))
+                .then(Commands.literal("upload")
+                        .executes(HowToGoCommand::upload))
                 .then(Commands.literal("sync")
                         .executes(HowToGoCommand::syncStatus)
                         .then(Commands.literal("status")
-                                .executes(HowToGoCommand::syncStatus))
-                        .then(Commands.literal("pull")
-                                .executes(HowToGoCommand::syncPull))
-                        .then(Commands.literal("accept")
-                                .executes(HowToGoCommand::syncPull))
-                        .then(Commands.literal("pause")
-                                .executes(HowToGoCommand::syncPause))
-                        .then(Commands.literal("reset")
-                                .executes(HowToGoCommand::syncPause))
-                        .then(Commands.literal("upload")
-                                .executes(HowToGoCommand::syncUpload)))
-                .then(Commands.literal("mode")
-                        .executes(HowToGoCommand::cycleMode)
-                        .then(Commands.argument("mode", StringArgumentType.word())
-                                .suggests((context, builder) -> {
-                                    for (TravelMode mode : TravelMode.values()) {
-                                        builder.suggest(mode.id());
-                                    }
-                                    return builder.buildFuture();
-                                })
-                                .executes(HowToGoCommand::setMode)));
+                                .executes(HowToGoCommand::syncStatus)))
+                .then(Commands.literal("divisions")
+                        .executes(HowToGoCommand::divisionsScreen))
+                .then(Commands.literal("division")
+                        .executes(HowToGoCommand::divisionsList)
+                        .then(Commands.literal("list")
+                                .executes(HowToGoCommand::divisionsList))
+                        .then(Commands.literal("here")
+                                .executes(HowToGoCommand::divisionsHere))
+                        .then(Commands.literal("add")
+                                .then(Commands.argument("level", StringArgumentType.word())
+                                        .suggests((context, builder) -> {
+                                            for (AdminDivision.Level level : AdminDivision.Level.values()) {
+                                                builder.suggest(level.id());
+                                            }
+                                            return builder.buildFuture();
+                                        })
+                                        .then(Commands.argument("x1", IntegerArgumentType.integer())
+                                                .then(Commands.argument("z1", IntegerArgumentType.integer())
+                                                        .then(Commands.argument("x2", IntegerArgumentType.integer())
+                                                                .then(Commands.argument("z2", IntegerArgumentType.integer())
+                                                                        .then(Commands.argument("name", StringArgumentType.greedyString())
+                                                                                .executes(HowToGoCommand::divisionAdd))))))))
+                        .then(Commands.literal("remove")
+                                .then(Commands.argument("id", IntegerArgumentType.integer(1))
+                                        .executes(HowToGoCommand::divisionRemove))))
+                .then(Commands.literal("tts")
+                        .executes(HowToGoCommand::ttsToggle)
+                        .then(Commands.literal("on").executes(ctx -> ttsSet(ctx, true)))
+                        .then(Commands.literal("off").executes(ctx -> ttsSet(ctx, false)))
+                        .then(Commands.literal("test").executes(HowToGoCommand::ttsTest)))
+                .then(Commands.literal("voice")
+                        .executes(HowToGoCommand::ttsToggle)
+                        .then(Commands.literal("on").executes(ctx -> ttsSet(ctx, true)))
+                        .then(Commands.literal("off").executes(ctx -> ttsSet(ctx, false)))
+                        .then(Commands.literal("test").executes(HowToGoCommand::ttsTest)));
     }
 
     /** Says what the command does rather than doing something surprising with no arguments. */
@@ -135,7 +148,7 @@ public final class HowToGoCommand {
         // One argument per placeholder, all the same string: the lang line spells each subcommand out in full, and a shortfall makes the whole line fail to format and shows the raw pattern.
         String root = "/" + ROOT;
         say(context, Component.translatable("command.howtogo.help",
-                root, root, root, root, root, root, root, root, root));
+                root, root, root, root, root, root, root, root, root, root));
         return 1;
     }
 
@@ -265,98 +278,6 @@ public final class HowToGoCommand {
         return failed == 0 ? 1 : 0;
     }
 
-    /**
-     * Starts the browser map's server, or says where it already is.
-     * Started here rather than through a chat link, whose ConfirmLinkScreen would put a dialog in the middle of a command that already said what it does. The URL is still printed plainly, for a bookmark or another machine.
-     */
-    private static int webMapStart(CommandContext<CommandSourceStack> context) {
-        String running = WebMapService.url();
-        if (running != null) {
-            say(context, Component.translatable("command.howtogo.webmap.running", urlLink(running)));
-            return 1;
-        }
-        try {
-            String url = WebMapService.start();
-            openInBrowser(url);
-            say(context, Component.translatable("command.howtogo.webmap.started", urlLink(url)));
-            return 1;
-        } catch (IOException | RuntimeException failed) {
-            // Reported rather than logged and forgotten: the usual cause is a port the player can change, and a failure they cannot see is one they cannot fix.
-            HowToGo.LOGGER.warn("[HowToGo] webmap | could not start: {}", failed.toString());
-            context.getSource().sendFailure(Component.translatable("command.howtogo.webmap.failed",
-                    String.valueOf(failed.getMessage())));
-            return 0;
-        }
-    }
-
-    /**
-     * Opens the browser map in the default browser, without the chat-link confirmation. A failure here is not a failed start: the server is up and the URL is on screen, so it is logged and nothing changes.
-     */
-    public static void openInBrowser(String url) {
-        try {
-            bili.dongsz.howtogo.client.OsShell.openUrl(url);
-        } catch (RuntimeException | LinkageError failed) {
-            HowToGo.logInfo("[HowToGo] webmap | could not open a browser at {} ({}); "
-                    + "the address is on screen", url, failed.toString());
-        }
-    }
-
-    /** Stops the server, and says whether there was one. */
-    private static int webMapStop(CommandContext<CommandSourceStack> context) {
-        if (WebMapService.stop()) {
-            say(context, Component.translatable("command.howtogo.webmap.stopped"));
-            return 1;
-        }
-        say(context, Component.translatable("command.howtogo.webmap.not_running"));
-        return 0;
-    }
-
-    /**
-     * Says whether the map is up, at which address, and what the page would show right now. Runs on the client thread, which is why it may read RoadStore directly.
-     */
-    private static int webMapStatus(CommandContext<CommandSourceStack> context) {
-        String url = WebMapService.url();
-        if (url == null) {
-            say(context, Component.translatable("command.howtogo.webmap.not_running"));
-            return 0;
-        }
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.level == null) {
-            say(context, Component.translatable("command.howtogo.webmap.status_no_world",
-                    urlLink(url), Component.translatable("command.howtogo.webmap.no_world")));
-            return 1;
-        }
-        RoadNetwork network = RoadStore.get();
-        Component where = Component.translatable("command.howtogo.webmap.where",
-                WorldFiles.currentWorldKey(),
-                minecraft.level.dimension().location().toString());
-        Component stats = Component.translatable("command.howtogo.webmap.stats",
-                network.nodeCount(), network.segmentCount(),
-                String.format(Locale.ROOT, "%.2f", networkLengthKilometres(network)));
-        say(context, Component.translatable("command.howtogo.webmap.status", urlLink(url), where,
-                stats));
-        return 1;
-    }
-
-    /** Total length of every road in the network, in kilometres, for the status line. */
-    private static double networkLengthKilometres(RoadNetwork network) {
-        double blocks = 0.0;
-        for (RoadSegment segment : network.segments()) {
-            blocks += segment.length();
-        }
-        return blocks / 1000.0;
-    }
-
-    /** A URL a player can click, styled as the link it is. */
-    private static Component urlLink(String url) {
-        return Component.literal(url).withStyle(Style.EMPTY
-                .withColor(ChatFormatting.AQUA)
-                .withUnderlined(true)
-                // 1.21.6 replaced the ClickEvent(Action, String) constructor with one subclass per action; OpenUrl carries the same link as a URI.
-                // The build's replacement rule rewrites this line for the nodes that need it -- see the header of stonecutter.gradle.kts. A rule rather than a condition, because a version condition inside a loader condition would nest.
-                .withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL, url)));
-    }
-
     /** Ends the trip, if there is one. */
     private static int stop(CommandContext<CommandSourceStack> context) {
         Destination target = Navigation.target();
@@ -369,28 +290,6 @@ public final class HowToGoCommand {
         return 1;
     }
 
-    /** Switches to the named travel mode, refusing a name that is not one. */
-    private static int setMode(CommandContext<CommandSourceStack> context) {
-        String asked = StringArgumentType.getString(context, "mode");
-        TravelMode mode = byId(asked);
-        if (mode == null) {
-            context.getSource().sendFailure(
-                    Component.translatable("command.howtogo.mode.unknown", asked, modeIds()));
-            return 0;
-        }
-        // setMode announces the switch on the action bar itself, so the command does not say it twice.
-        Navigation.setMode(mode);
-        return 1;
-    }
-
-    /**
-     * Moves on to the next travel mode, in the same order the hotkey walks them, so the two cannot disagree about what next means.
-     */
-    private static int cycleMode(CommandContext<CommandSourceStack> context) {
-        Navigation.setMode(Navigation.mode().next());
-        return 1;
-    }
-
     private static int syncStatus(CommandContext<CommandSourceStack> context) {
         for (Component line : RoadSyncClient.statusLines()) {
             say(context, line);
@@ -398,43 +297,116 @@ public final class HowToGoCommand {
         return 1;
     }
 
-    private static int syncPull(CommandContext<CommandSourceStack> context) {
-        say(context, RoadSyncClient.pullNow());
-        return 1;
-    }
-
-    private static int syncPause(CommandContext<CommandSourceStack> context) {
-        say(context, RoadSyncClient.pause());
-        return 1;
-    }
-
-    private static int syncUpload(CommandContext<CommandSourceStack> context) {
+    private static int upload(CommandContext<CommandSourceStack> context) {
         say(context, RoadSyncClient.uploadCurrent());
         return 1;
     }
 
-    private static TravelMode byId(String id) {
-        if (id == null) {
-            return null;
-        }
-        String wanted = id.trim().toLowerCase(Locale.ROOT);
-        for (TravelMode mode : TravelMode.values()) {
-            if (mode.id().equals(wanted)) {
-                return mode;
-            }
-        }
-        return null;
+    private static int divisionsScreen(CommandContext<CommandSourceStack> context) {
+        pending = () -> {
+            Minecraft minecraft = Minecraft.getInstance();
+            Screens.set(new AdminDivisionScreen(Screens.of(minecraft)));
+        };
+        say(context, Component.translatable("command.howtogo.divisions.open"));
+        return 1;
     }
 
-    private static String modeIds() {
-        StringBuilder ids = new StringBuilder();
-        for (TravelMode mode : TravelMode.values()) {
-            if (ids.length() > 0) {
-                ids.append(", ");
-            }
-            ids.append(mode.id());
+    private static int divisionsList(CommandContext<CommandSourceStack> context) {
+        RoadNetwork network = RoadStore.get();
+        if (network.divisionCount() == 0) {
+            say(context, Component.translatable("command.howtogo.division.empty"));
+            return 1;
         }
-        return ids.toString();
+        say(context, Component.translatable("command.howtogo.division.list_header",
+                network.divisionCount()));
+        for (AdminDivision div : network.divisions()) {
+            say(context, Component.literal(String.format(Locale.ROOT,
+                    "  #%d [%s] %s (%d,%d)..(%d,%d)%s",
+                    div.id(), div.level().id(), div.name(),
+                    div.minX(), div.minZ(), div.maxX(), div.maxZ(),
+                    div.hasParent() ? " parent=#" + div.parentId() : "")));
+        }
+        return 1;
+    }
+
+    private static int divisionsHere(CommandContext<CommandSourceStack> context) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null) {
+            return 0;
+        }
+        int x = (int) Math.round(mc.player.getX());
+        int z = (int) Math.round(mc.player.getZ());
+        ResolvedPlaceAddress resolved = PlaceAddressView.resolveAt(x, z, null);
+        String formatted = resolved.format(RoadConfig.addressFormatMode(),
+                PlaceAddressView.preferEasternLocale());
+        if (formatted.isEmpty()) {
+            say(context, Component.translatable("command.howtogo.division.here_none", x, z));
+        } else {
+            say(context, Component.translatable("command.howtogo.division.here", x, z, formatted));
+        }
+        return 1;
+    }
+
+    private static int divisionAdd(CommandContext<CommandSourceStack> context) {
+        String rawLevel = StringArgumentType.getString(context, "level");
+        AdminDivision.Level level = AdminDivision.Level.byId(rawLevel);
+        if (level == null) {
+            context.getSource().sendFailure(
+                    Component.translatable("command.howtogo.division.bad_level", rawLevel));
+            return 0;
+        }
+        int x1 = IntegerArgumentType.getInteger(context, "x1");
+        int z1 = IntegerArgumentType.getInteger(context, "z1");
+        int x2 = IntegerArgumentType.getInteger(context, "x2");
+        int z2 = IntegerArgumentType.getInteger(context, "z2");
+        String name = StringArgumentType.getString(context, "name").strip();
+        if (name.isEmpty()) {
+            context.getSource().sendFailure(
+                    Component.translatable("command.howtogo.division.bad_name"));
+            return 0;
+        }
+        RoadNetwork network = RoadStore.get();
+        int id = network.allocateDivisionId();
+        AdminDivision div = AdminDivision.ofRect(id, level, name, 0, x1, z1, x2, z2);
+        network.putDivision(div);
+        RoadStore.markDirty();
+        say(context, Component.translatable("command.howtogo.division.added",
+                id, level.id(), name, div.minX(), div.minZ(), div.maxX(), div.maxZ()));
+        return 1;
+    }
+
+    private static int divisionRemove(CommandContext<CommandSourceStack> context) {
+        int id = IntegerArgumentType.getInteger(context, "id");
+        if (RoadStore.get().removeDivision(id)) {
+            RoadStore.markDirty();
+            say(context, Component.translatable("command.howtogo.division.removed", id));
+            return 1;
+        }
+        context.getSource().sendFailure(
+                Component.translatable("command.howtogo.division.not_found", id));
+        return 0;
+    }
+
+    private static int ttsToggle(CommandContext<CommandSourceStack> context) {
+        return ttsSet(context, !RoutePreferenceStore.voiceAnnouncements());
+    }
+
+    private static int ttsSet(CommandContext<CommandSourceStack> context, boolean on) {
+        RoutePreferenceStore.setVoiceAnnouncements(on);
+        RoadConfig.setVoiceAnnouncements(on);
+        RoadConfig.save();
+        say(context, Component.translatable(on
+                ? "command.howtogo.tts.on"
+                : "command.howtogo.tts.off"));
+        return 1;
+    }
+
+    private static int ttsTest(CommandContext<CommandSourceStack> context) {
+        boolean ok = Narration.testVoice();
+        say(context, Component.translatable(ok
+                ? "screen.howtogo.settings.tts_test.ok"
+                : "screen.howtogo.settings.tts_test.unavailable"));
+        return ok ? 1 : 0;
     }
 
     private static void say(CommandContext<CommandSourceStack> context, Component message) {

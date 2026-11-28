@@ -78,7 +78,7 @@ public final class RoutePreferenceStore {
      * A mod constructor can reach this class before config is read; re-seeding once the values exist stops a session running on defaults nobody configured. No game directory means no config to wait for; see noGameDirectory.
      */
     private static boolean configValueMissing() {
-        return !noGameDirectory && RoadConfig.defaultTravelMode() == null;
+        return !noGameDirectory && !RoadConfig.isLoaded();
     }
 
     public static void load() {
@@ -170,12 +170,22 @@ public final class RoutePreferenceStore {
         persist();
     }
 
+    public static void setVoiceAnnouncements(boolean on) {
+        voiceAnnouncements = on;
+        persist();
+    }
+
     /**
      * Turns board-and-alight-only transit guidance on or off.
      * Callers ask for no re-plan: the plan is the same whatever the guidance says about it.
      */
     public static void toggleTransitBoardOnly() {
         transitBoardOnly = !transitBoardOnly();
+        persist();
+    }
+
+    public static void setTransitBoardOnly(boolean on) {
+        transitBoardOnly = on;
         persist();
     }
 

@@ -55,6 +55,9 @@ sourceSets {
     main {
         java.srcDir("src/common/java")
     }
+    test {
+        runtimeClasspath += sourceSets.main.get().compileClasspath
+    }
 }
 
 val libsDir = file("libs")
@@ -112,6 +115,14 @@ dependencies {
     } else {
         modCompileOnly(xaeroMinimapCoordinate)
     }
+
+    testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    testRuntimeOnly("org.slf4j:slf4j-api:2.0.9")
+}
+
+tasks.named<Test>("test") {
+    useJUnitPlatform()
 }
 
 tasks.named<ProcessResources>("processResources") {

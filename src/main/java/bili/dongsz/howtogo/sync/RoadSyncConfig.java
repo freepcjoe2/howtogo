@@ -29,6 +29,7 @@ public final class RoadSyncConfig {
     private static final ForgeConfigSpec.ConfigValue<List<? extends String>> WEB_EXPORT_DIMENSIONS;
     private static final ForgeConfigSpec.BooleanValue WEB_EXPORT_LANDSCAPE;
     private static final ForgeConfigSpec.BooleanValue WEB_EXPORT_ROADS;
+    private static final ForgeConfigSpec.BooleanValue WEB_EXPORT_DIVISIONS;
     private static final ForgeConfigSpec.IntValue WEB_EXPORT_MAX_TILE_RADIUS_REGIONS;
     private static final ForgeConfigSpec.BooleanValue WEB_EXPORT_BOUNDS_ENABLED;
     private static final ForgeConfigSpec.IntValue WEB_EXPORT_BOUNDS_MIN_X;
@@ -55,8 +56,8 @@ public final class RoadSyncConfig {
                 .defineInRange("poll_interval_seconds", 5, 1, 300);
 
         UPLOAD_PERMISSION_LEVEL = builder
-                .comment("Minimum OP permission level required to upload road networks via /htg sync upload.")
-                .defineInRange("upload_permission_level", 2, 0, 4);
+                .comment("Minimum OP permission level required to upload road networks via /htg upload.")
+                .defineInRange("upload_permission_level", 2, 1, 4);
 
         MAX_NETWORK_BYTES = builder
                 .comment("Maximum uncompressed road network JSON size per dimension in bytes (default 8 MiB).")
@@ -104,6 +105,10 @@ public final class RoadSyncConfig {
         WEB_EXPORT_ROADS = builder
                 .comment("Whether to upload RoadMapSnapshot JSON road networks from config/howtogo/server/.")
                 .define("export_roads", true);
+
+        WEB_EXPORT_DIVISIONS = builder
+                .comment("Whether to include administrative divisions (and resolved POI addresses) in exported roads.json.")
+                .define("export_divisions", true);
 
         WEB_EXPORT_MAX_TILE_RADIUS_REGIONS = builder
                 .comment("Maximum region radius |rx|, |rz| from origin to export (0 = unlimited).")
@@ -208,6 +213,13 @@ public final class RoadSyncConfig {
 
     public static boolean webExportRoads() {
         return WEB_EXPORT_ROADS.get();
+    }
+
+    public static boolean webExportDivisions() {
+        if (!SPEC.isLoaded()) {
+            return true;
+        }
+        return WEB_EXPORT_DIVISIONS.get();
     }
 
     public static int webExportMaxTileRadiusRegions() {

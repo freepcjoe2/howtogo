@@ -2,6 +2,8 @@ package bili.dongsz.howtogo.client;
 
 import bili.dongsz.howtogo.HowToGo;
 import bili.dongsz.howtogo.RoadConfig;
+import bili.dongsz.howtogo.place.AdminDivision;
+import bili.dongsz.howtogo.place.AdminDivisionEditor;
 import bili.dongsz.howtogo.road.PlaceKind;
 import bili.dongsz.howtogo.road.RoadChains;
 import bili.dongsz.howtogo.road.RoadClass;
@@ -482,6 +484,17 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
         // and every shape (roads, transit lines, place markers) was painted on top of the names it belongs
         // under. Sharing the graphics' source restores the order the flush is written for.
         VertexConsumer vc = buffers.getBuffer(RenderType.debugQuads());
+
+        if (element.kind() == RoadElement.Kind.DIVISIONS) {
+            DivisionEditSession.updateCursor(info.mouseX, info.mouseZ);
+            if (!panelOverMap()) {
+                Projection projection = new Projection(element.anchorX(), element.anchorZ(), p10,
+                        m00, m.m11(), m.m30(), m.m31());
+                renderDivisions(pose, vc, mapViewRight(graphics), mapViewBottom(graphics),
+                        projection);
+            }
+            return true;
+        }
 
         if (element.kind() == RoadElement.Kind.ROUTE) {
             renderRoute(element, last, vc, fracX, fracY, p10, posePerPixel);
@@ -2156,6 +2169,216 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
     }
 
     /**
+     * Draws administrative division chunk boundaries, chunk grid, and live brush/box preview
+     * directly over Xaero's World Map terrain underneath roads and labels.
+     */
+    private void renderDivisions(PoseStack pose, VertexConsumer vc, int viewRight, int viewBottom,
+                                 Projection projection) {
+        pose.pushPose();
+        screenSpace(pose);
+        HudDraw.VertexSink sink = HudDraw.sink(pose.last(), vc);
+
+        double leftWorld = Math.min(projection.worldX(0), projection.worldX(viewRight));
+        double rightWorld = Math.max(projection.worldX(0), projection.worldX(viewRight));
+        double topWorld = Math.min(projection.worldZ(0), projection.worldZ(viewBottom));
+        double bottomWorld = Math.max(projection.worldZ(0), projection.worldZ(viewBottom));
+        double pixelsPerBlock = Math.max(
+                Math.abs(projection.scale() * projection.m00()),
+                Math.abs(projection.scale() * projection.m11()));
+
+        int selectedId = DivisionEditSession.selectedId();
+        AdminDivision parentDiv = DivisionEditSession.selectedParent();
+        if (parentDiv != null && parentDiv.hasArea()) {
+            int parentRgb = 0xFACC15;
+            int parentFill = (26 << 24) | parentRgb;
+            int parentBorder = (230 << 24) | parentRgb;
+            int parentBorderAlpha = 230;
+            double parentBorderHalf = 1.6;
+            if (parentDiv.hasChunks()) {
+                for (long key : parentDiv.chunks()) {
+                    int cx = AdminDivision.chunkX(key);
+                    int cz = AdminDivision.chunkZ(key);
+                    double x1 = cx * 16.0;
+                    double z1 = cz * 16.0;
+                    double x2 = x1 + 16.0;
+                    double z2 = z1 + 16.0;
+                    if (x2 < leftWorld || x1 > rightWorld || z2 < topWorld || z1 > bottomWorld) {
+                        continue;
+                    }
+                    double sx1 = projection.screenX(x1);
+                    double sy1 = projection.screenZ(z1);
+                    double sx2 = projection.screenX(x2);
+                    double sy2 = projection.screenZ(z2);
+                    double qL = Math.min(sx1, sx2);
+                    double qR = Math.max(sx1, sx2);
+                    double qT = Math.min(sy1, sy2);
+                    double qB = Math.max(sy1, sy2);
+                    HudDraw.emitQuad(sink, qL, qT, qR, qT, qR, qB, qL, qB, parentFill);
+
+                    if (!parentDiv.hasChunk(cx, cz - 1)) {
+                        HudDraw.emitLine(sink, sx1, sy1, sx2, sy1, parentBorderHalf, parentBorder, parentBorderAlpha);
+                    }
+                    if (!parentDiv.hasChunk(cx, cz + 1)) {
+                        HudDraw.emitLine(sink, sx1, sy2, sx2, sy2, parentBorderHalf, parentBorder, parentBorderAlpha);
+                    }
+                    if (!parentDiv.hasChunk(cx - 1, cz)) {
+                        HudDraw.emitLine(sink, sx1, sy1, sx1, sy2, parentBorderHalf, parentBorder, parentBorderAlpha);
+                    }
+                    if (!parentDiv.hasChunk(cx + 1, cz)) {
+                        HudDraw.emitLine(sink, sx2, sy1, sx2, sy2, parentBorderHalf, parentBorder, parentBorderAlpha);
+                    }
+                }
+            } else {
+                double sx1 = projection.screenX(parentDiv.minX());
+                double sy1 = projection.screenZ(parentDiv.minZ());
+                double sx2 = projection.screenX(parentDiv.maxX() + 1.0);
+                double sy2 = projection.screenZ(parentDiv.maxZ() + 1.0);
+                double qL = Math.min(sx1, sx2);
+                double qR = Math.max(sx1, sx2);
+                double qT = Math.min(sy1, sy2);
+                double qB = Math.max(sy1, sy2);
+                HudDraw.emitQuad(sink, qL, qT, qR, qT, qR, qB, qL, qB, parentFill);
+                HudDraw.emitLine(sink, qL, qT, qR, qT, parentBorderHalf, parentBorder, parentBorderAlpha);
+                HudDraw.emitLine(sink, qL, qB, qR, qB, parentBorderHalf, parentBorder, parentBorderAlpha);
+                HudDraw.emitLine(sink, qL, qT, qL, qB, parentBorderHalf, parentBorder, parentBorderAlpha);
+                HudDraw.emitLine(sink, qR, qT, qR, qB, parentBorderHalf, parentBorder, parentBorderAlpha);
+            }
+        }
+
+        for (AdminDivision div : DivisionEditSession.divisionsAtActiveLevel()) {
+            int rgb = AdminDivisionEditor.colorRgbFor(div.id());
+            boolean selected = div.id() == selectedId;
+            int fillAlpha = selected ? 115 : 68;
+            int borderAlpha = selected ? 235 : 170;
+            int fillArgb = (fillAlpha << 24) | rgb;
+            int borderArgb = (borderAlpha << 24) | rgb;
+            double borderHalf = selected ? 1.1 : 0.7;
+
+            if (div.hasChunks()) {
+                for (long key : div.chunks()) {
+                    int cx = AdminDivision.chunkX(key);
+                    int cz = AdminDivision.chunkZ(key);
+                    double x1 = cx * 16.0;
+                    double z1 = cz * 16.0;
+                    double x2 = x1 + 16.0;
+                    double z2 = z1 + 16.0;
+                    if (x2 < leftWorld || x1 > rightWorld || z2 < topWorld || z1 > bottomWorld) {
+                        continue;
+                    }
+                    double sx1 = projection.screenX(x1);
+                    double sy1 = projection.screenZ(z1);
+                    double sx2 = projection.screenX(x2);
+                    double sy2 = projection.screenZ(z2);
+                    double qL = Math.min(sx1, sx2);
+                    double qR = Math.max(sx1, sx2);
+                    double qT = Math.min(sy1, sy2);
+                    double qB = Math.max(sy1, sy2);
+                    HudDraw.emitQuad(sink, qL, qT, qR, qT, qR, qB, qL, qB, fillArgb);
+
+                    if (!div.hasChunk(cx, cz - 1)) {
+                        HudDraw.emitLine(sink, sx1, sy1, sx2, sy1, borderHalf, borderArgb, borderAlpha);
+                    }
+                    if (!div.hasChunk(cx, cz + 1)) {
+                        HudDraw.emitLine(sink, sx1, sy2, sx2, sy2, borderHalf, borderArgb, borderAlpha);
+                    }
+                    if (!div.hasChunk(cx - 1, cz)) {
+                        HudDraw.emitLine(sink, sx1, sy1, sx1, sy2, borderHalf, borderArgb, borderAlpha);
+                    }
+                    if (!div.hasChunk(cx + 1, cz)) {
+                        HudDraw.emitLine(sink, sx2, sy1, sx2, sy2, borderHalf, borderArgb, borderAlpha);
+                    }
+                }
+            } else if (div.hasArea()) {
+                double sx1 = projection.screenX(div.minX());
+                double sy1 = projection.screenZ(div.minZ());
+                double sx2 = projection.screenX(div.maxX() + 1.0);
+                double sy2 = projection.screenZ(div.maxZ() + 1.0);
+                double qL = Math.min(sx1, sx2);
+                double qR = Math.max(sx1, sx2);
+                double qT = Math.min(sy1, sy2);
+                double qB = Math.max(sy1, sy2);
+                int rectFill = (52 << 24) | rgb;
+                HudDraw.emitQuad(sink, qL, qT, qR, qT, qR, qB, qL, qB, rectFill);
+                HudDraw.emitLine(sink, qL, qT, qR, qT, borderHalf, borderArgb, borderAlpha);
+                HudDraw.emitLine(sink, qL, qB, qR, qB, borderHalf, borderArgb, borderAlpha);
+                HudDraw.emitLine(sink, qL, qT, qL, qB, borderHalf, borderArgb, borderAlpha);
+                HudDraw.emitLine(sink, qR, qT, qR, qB, borderHalf, borderArgb, borderAlpha);
+            }
+        }
+
+        if (16.0 * pixelsPerBlock >= 6.0) {
+            int gridAlpha = 0x30;
+            int gridArgb = (gridAlpha << 24) | 0xFFFFFF;
+            int loCx = AdminDivision.blockToChunk(leftWorld);
+            int hiCx = AdminDivision.blockToChunk(rightWorld) + 1;
+            int loCz = AdminDivision.blockToChunk(topWorld);
+            int hiCz = AdminDivision.blockToChunk(bottomWorld) + 1;
+            for (int cx = loCx; cx <= hiCx; cx++) {
+                double gx = projection.screenX(cx * 16.0);
+                HudDraw.emitLine(sink, gx, 0.0, gx, viewBottom, 0.5, gridArgb, gridAlpha);
+            }
+            for (int cz = loCz; cz <= hiCz; cz++) {
+                double gy = projection.screenZ(cz * 16.0);
+                HudDraw.emitLine(sink, 0.0, gy, viewRight, gy, 0.5, gridArgb, gridAlpha);
+            }
+        }
+
+        if (DivisionEditSession.isCursorValid() && !DivisionMapOverlay.isCursorOverPanel()) {
+            boolean erasing = DivisionEditSession.isDraggingBox()
+                    ? DivisionEditSession.dragErasing()
+                    : (DivisionEditSession.isEraseMode() || Screen.hasShiftDown());
+            int cursorArgb = erasing ? UiTheme.danger() : UiTheme.accent();
+            int cursorAlpha = (cursorArgb >>> 24) & 0xFF;
+
+            int minCx;
+            int maxCx;
+            int minCz;
+            int maxCz;
+            if (DivisionEditSession.isDraggingBox()) {
+                minCx = DivisionEditSession.boxMinCx();
+                maxCx = DivisionEditSession.boxMaxCx();
+                minCz = DivisionEditSession.boxMinCz();
+                maxCz = DivisionEditSession.boxMaxCz();
+            } else {
+                int cx = DivisionEditSession.cursorChunkX();
+                int cz = DivisionEditSession.cursorChunkZ();
+                int radius = DivisionEditSession.tool() == DivisionEditSession.Tool.BOX
+                        ? 0
+                        : DivisionEditSession.brushRadius();
+                minCx = cx - radius;
+                maxCx = cx + radius;
+                minCz = cz - radius;
+                maxCz = cz + radius;
+            }
+
+            double sx1 = projection.screenX(minCx * 16.0);
+            double sy1 = projection.screenZ(minCz * 16.0);
+            double sx2 = projection.screenX((maxCx + 1) * 16.0);
+            double sy2 = projection.screenZ((maxCz + 1) * 16.0);
+            if (!erasing && !AdminDivisionEditor.hasAllowedChunk(
+                    RoadStore.get(), DivisionEditSession.selectedDivision(), minCx, maxCx, minCz, maxCz)) {
+                cursorArgb = UiTheme.error();
+                cursorAlpha = (cursorArgb >>> 24) & 0xFF;
+            }
+            double qL = Math.min(sx1, sx2);
+            double qR = Math.max(sx1, sx2);
+            double qT = Math.min(sy1, sy2);
+            double qB = Math.max(sy1, sy2);
+            if (DivisionEditSession.isDraggingBox()) {
+                int boxFill = (85 << 24) | (cursorArgb & 0xFFFFFF);
+                HudDraw.emitQuad(sink, qL, qT, qR, qT, qR, qB, qL, qB, boxFill);
+            }
+            double outlineHalf = DivisionEditSession.isDraggingBox() ? 1.5 : 1.1;
+            HudDraw.emitLine(sink, qL, qT, qR, qT, outlineHalf, cursorArgb, cursorAlpha);
+            HudDraw.emitLine(sink, qL, qB, qR, qB, outlineHalf, cursorArgb, cursorAlpha);
+            HudDraw.emitLine(sink, qL, qT, qL, qB, outlineHalf, cursorArgb, cursorAlpha);
+            HudDraw.emitLine(sink, qR, qT, qR, qB, outlineHalf, cursorArgb, cursorAlpha);
+        }
+
+        pose.popPose();
+    }
+
+    /**
      * Draws the stretches of one shape the screen can see, as strokes.
      * Culling is by each stretch's box: a whole railway is mostly off screen, and a stretch nobody can see costs a walk of its points to learn that. A surviving stretch is drawn in full, since one crossing the screen has both ends outside it and is exactly what a per-point test would drop. halfWidth is half the stroke's width in screen pixels; culled counts stretches the screen does not touch; returns how many strokes were emitted.
      */
@@ -2468,14 +2691,7 @@ public final class RoadElementRenderer extends ElementRenderer<RoadElement, Road
                         destination.name(),
                         Navigation.instructionText()).getString());
                 leftLines.add(Component.translatable("hud.howtogo.nav_progress",
-                        remaining, Navigation.modeLabel(), eta).getString());
-
-                // Says so on the map readout too: the mode is named just above, and a route that quietly ignores it
-                // would look like a wrong estimate.
-                String fallback = Navigation.fallbackHint();
-                if (fallback != null) {
-                    leftLines.add(fallback);
-                }
+                        remaining, eta).getString());
 
                 if (Navigation.isOffRoute()) {
                     leftLines.add(Component.translatable("hud.howtogo.off_route").getString());

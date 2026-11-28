@@ -183,34 +183,48 @@ public final class RoadSyncServer {
         if (player == null) {
             return;
         }
+        UUID playerId = player.getUUID();
         if (!RoadSyncConfig.enabled()) {
-            reply(player, false, "command.howtogo.sync.upload.disabled", "", "");
+            UPLOADS.remove(playerId);
+            if (msg.chunkIndex() == 0) {
+                reply(player, false, "command.howtogo.sync.upload.disabled", "", "");
+            }
             return;
         }
         int required = RoadSyncConfig.uploadPermissionLevel();
         if (!player.hasPermissions(required)) {
-            reply(player, false, "command.howtogo.sync.upload.no_permission",
-                    Integer.toString(required), "");
+            UPLOADS.remove(playerId);
+            if (msg.chunkIndex() == 0) {
+                reply(player, false, "command.howtogo.sync.upload.no_permission",
+                        Integer.toString(required), "");
+            }
             return;
         }
         if (msg.dimensionId() == null || msg.dimensionId().isBlank()) {
-            reply(player, false, "command.howtogo.sync.upload.invalid", "missing dimension", "");
+            UPLOADS.remove(playerId);
+            if (msg.chunkIndex() == 0) {
+                reply(player, false, "command.howtogo.sync.upload.invalid", "missing dimension", "");
+            }
             return;
         }
         int maxBytes = RoadSyncConfig.maxNetworkBytes();
         int maxChunks = Math.max(1, (maxBytes + RoadSyncCodec.CHUNK_SIZE - 1) / RoadSyncCodec.CHUNK_SIZE) + 2;
         if (msg.totalChunks() <= 0 || msg.totalChunks() > maxChunks
                 || msg.chunkIndex() < 0 || msg.chunkIndex() >= msg.totalChunks()) {
-            UPLOADS.remove(player.getUUID());
-            reply(player, false, "command.howtogo.sync.upload.invalid", "bad chunk header", "");
+            UPLOADS.remove(playerId);
+            if (msg.chunkIndex() == 0) {
+                reply(player, false, "command.howtogo.sync.upload.invalid", "bad chunk header", "");
+            }
             return;
         }
 
-        UUID playerId = player.getUUID();
         UploadBuffer buffer = UPLOADS.get(playerId);
         if (buffer == null || buffer.transferId != msg.transferId()
                 || !buffer.dimensionId.equals(msg.dimensionId())
                 || buffer.totalChunks != msg.totalChunks()) {
+            if (msg.chunkIndex() != 0) {
+                return;
+            }
             buffer = new UploadBuffer(msg.transferId(), msg.dimensionId(), msg.totalChunks());
             UPLOADS.put(playerId, buffer);
         }
@@ -243,7 +257,7 @@ public final class RoadSyncServer {
                     String.valueOf(e.getMessage()), "");
             return;
         }
-        if (parsed.nodeCount() == 0 && parsed.segmentCount() == 0) {
+        if (parsed.nodeCount() == 0 && parsed.segmentCount() == 0 && parsed.divisionCount() == 0) {
             reply(player, false, "command.howtogo.sync.upload.empty", "", "");
             return;
         }
@@ -277,18 +291,21 @@ public final class RoadSyncServer {
             return;
         }
 
-        int notified = broadcastManifest();
+        int notified = countSyncRecipients();
         String playerName = player.getGameProfile().getName();
         HowToGo.LOGGER.info("[HowToGo] sync | {} uploaded {} ({} nodes, {} segments); pushed to {} player(s)",
                 playerName, msg.dimensionId(), parsed.nodeCount(), parsed.segmentCount(), notified);
         reply(player, true, "command.howtogo.sync.upload.done",
                 msg.dimensionId(), Integer.toString(notified));
+        broadcastManifest();
 
         if (activeServer != null) {
             Component notice = Component.translatable("command.howtogo.sync.broadcast",
                     playerName, msg.dimensionId());
             for (ServerPlayer online : activeServer.getPlayerList().getPlayers()) {
-                online.sendSystemMessage(notice);
+                if (RoadSyncNet.isRemotePresent(online)) {
+                    online.sendSystemMessage(notice);
+                }
             }
         }
     }
@@ -350,7 +367,7 @@ public final class RoadSyncServer {
                 }
                 byte[] raw = Files.readAllBytes(file);
                 RoadNetwork parsed = RoadStorage.parseJson(new String(raw, StandardCharsets.UTF_8));
-                if (parsed.nodeCount() == 0 && parsed.segmentCount() == 0) {
+                if (parsed.nodeCount() == 0 && parsed.segmentCount() == 0 && parsed.divisionCount() == 0) {
                     continue;
                 }
                 String sha = RoadSyncCodec.sha256Hex(raw);
@@ -490,6 +507,19 @@ public final class RoadSyncServer {
             return;
         }
         RoadSyncNet.sendToPlayer(player, buildManifest());
+    }
+
+    private static int countSyncRecipients() {
+        if (activeServer == null) {
+            return 0;
+        }
+        int count = 0;
+        for (ServerPlayer player : activeServer.getPlayerList().getPlayers()) {
+            if (RoadSyncNet.isRemotePresent(player)) {
+                count++;
+            }
+        }
+        return count;
     }
 
     private static int broadcastManifest() {

@@ -11,7 +11,6 @@ import net.minecraft.network.chat.Component;
  * @param state           which of the four readings this is: arrival outranks route, transit cue outranks turn
  * @param destinationName the destination's own name, undecorated
  * @param headerLabel     the destination as the header says it ("To %s"), single-sourced for both layouts
- * @param modeLabel       the travel mode's localised name
  * @param arrowDegrees    signed turn angle, or NaN for "no turn ahead"
  * @param distance        "distance to turn" slot: "--" with no junction, "Now" when close, else the distance
  * @param instruction     the instruction sentence, or null in states that do not draw it
@@ -20,9 +19,9 @@ import net.minecraft.network.chat.Component;
  * @param offRoute        whether the remaining line is drawn in the warning colour
  * @param narratorHint    the text-to-speech note, or null while speech is available
  */
-record NavHudReadout(State state, String destinationName, String headerLabel, String modeLabel,
+record NavHudReadout(State state, String destinationName, String headerLabel,
                      double arrowDegrees, int arrowColor, String distance, String instruction,
-                     double progress, String remaining, boolean offRoute, String fallbackHint,
+                     double progress, String remaining, boolean offRoute,
                      String arrivalLine, String noRouteLine, Component narratorHint) {
 
     /**
@@ -52,7 +51,6 @@ record NavHudReadout(State state, String destinationName, String headerLabel, St
         // The header says "To <destination>" rather than the bare name, which would read as a label.
         String headerLabel = target == null ? ""
                 : Component.translatable("hud.howtogo.hud_destination", destinationName).getString();
-        String modeLabel = Navigation.modeLabel();
         String arrivalLine = Component.translatable("hud.howtogo.hud_arrived").getString();
         String noRouteLine = Component.translatable("hud.howtogo.hud_noroute").getString();
         // A narration toggle that looks on and produces nothing reads as broken; the note belongs to the readout because both layouts size themselves around it.
@@ -61,15 +59,15 @@ record NavHudReadout(State state, String destinationName, String headerLabel, St
                 : null;
 
         if (Navigation.showArrival()) {
-            return new NavHudReadout(State.ARRIVED, destinationName, headerLabel, modeLabel,
-                    Double.NaN, UiTheme.ok(), null, null, 0, null, false, null,
+            return new NavHudReadout(State.ARRIVED, destinationName, headerLabel,
+                    Double.NaN, UiTheme.ok(), null, null, 0, null, false,
                     arrivalLine, noRouteLine, narratorHint);
         }
 
         Route route = Navigation.route();
         if (!route.isPresent()) {
-            return new NavHudReadout(State.NO_ROUTE, destinationName, headerLabel, modeLabel,
-                    Double.NaN, UiTheme.warn(), null, null, 0, null, false, null,
+            return new NavHudReadout(State.NO_ROUTE, destinationName, headerLabel,
+                    Double.NaN, UiTheme.warn(), null, null, 0, null, false,
                     arrivalLine, noRouteLine, narratorHint);
         }
 
@@ -83,7 +81,6 @@ record NavHudReadout(State state, String destinationName, String headerLabel, St
                 Route.formatDistance(Navigation.remainingLength()),
                 Route.formatDuration(Navigation.remainingSeconds())).getString();
         boolean offRoute = Navigation.isOffRoute();
-        String fallbackHint = Navigation.fallbackHint();
         // Read once: the voice, the panel and the compact card must flip from a distance to "Now" at the same number.
         double turnNow = Navigation.turnNowDistance();
 
@@ -93,9 +90,9 @@ record NavHudReadout(State state, String destinationName, String headerLabel, St
             String distance = step.distanceAhead() <= turnNow
                     ? Component.translatable("hud.howtogo.hud_now").getString()
                     : Route.formatDistance(step.distanceAhead());
-            return new NavHudReadout(State.TRANSIT, destinationName, headerLabel, modeLabel,
+            return new NavHudReadout(State.TRANSIT, destinationName, headerLabel,
                     Double.NaN, UiTheme.accent(), distance, Navigation.transitSentence(step),
-                    progress, remaining, offRoute, fallbackHint, arrivalLine, noRouteLine,
+                    progress, remaining, offRoute, arrivalLine, noRouteLine,
                     narratorHint);
         }
 
@@ -149,9 +146,9 @@ record NavHudReadout(State state, String destinationName, String headerLabel, St
                     Navigation.turnPhrase(maneuverDegrees), road).getString();
         }
 
-        return new NavHudReadout(State.TURN, destinationName, headerLabel, modeLabel,
+        return new NavHudReadout(State.TURN, destinationName, headerLabel,
                 arrowDegrees, UiTheme.accent(), distance, instruction, progress, remaining, offRoute,
-                fallbackHint, arrivalLine, noRouteLine, narratorHint);
+                arrivalLine, noRouteLine, narratorHint);
     }
 
     /** Whether the arrival banner is up; checked before anything else. */

@@ -507,8 +507,9 @@
             <tr><td><code>classes[]</code></td><td>array</td><td>Road classes: <code>{ id, color, width }</code> (e.g. <code>HIGHWAY</code>, <code>ROAD</code>, <code>RAIL</code>).</td></tr>
             <tr><td><code>nodes[]</code></td><td>array</td><td>Graph vertices: <code>{ id, x, y, z, type, placeKind, name? }</code>.</td></tr>
             <tr><td><code>segments[]</code></td><td>array</td><td>Road segments: <code>{ id, roadClass, y, layer, from, to, direction, name?, points: [[x,z]...], curve?: [[x,z]...] }</code>.</td></tr>
-            <tr><td><code>places[]</code></td><td>array</td><td>POI landmarks exported from POI nodes: <code>{ id, name, x, y, z, kind, source, tags, favorite, description, descriptionTruncated }</code>.</td></tr>
-            <tr><td><code>stats</code></td><td>object</td><td><code>{ nodes, segments, lengthBlocks, layers }</code>.</td></tr>
+            <tr><td><code>places[]</code></td><td>array</td><td>POI landmarks exported from POI nodes: <code>{ id, name, x, y, z, kind, source, tags, favorite, description, descriptionTruncated, address? }</code> (where optional <code>address</code> carries resolved <code>district</code>, <code>city</code>, <code>province</code>, <code>region</code>, <code>street</code>, <code>streetNumber</code>, <code>western</code>, <code>eastern</code>).</td></tr>
+            <tr><td><code>divisions[]</code></td><td>array</td><td>Administrative divisions: <code>{ id, level, levelId, name, parentId, color, bounds, area, chunks: [[cx,cz]...], points: [[x,z]...] }</code>.</td></tr>
+            <tr><td><code>stats</code></td><td>object</td><td><code>{ nodes, segments, places, divisions, lengthBlocks, layers }</code>.</td></tr>
           </tbody>
         </table>
         <div class="code-wrap">
@@ -554,10 +555,30 @@
       "tags": [],
       "favorite": false,
       "description": "",
-      "descriptionTruncated": false
+      "descriptionTruncated": false,
+      "address": {
+        "district": "Central",
+        "city": "Joe City",
+        "western": "Central, Joe City",
+        "eastern": "Joe City Central"
+      }
     }
   ],
-  "stats": { "nodes": 2, "segments": 1, "lengthBlocks": 323.56, "layers": [0] }
+  "divisions": [
+    {
+      "id": 1,
+      "level": "CITY",
+      "levelId": "city",
+      "name": "Joe City",
+      "parentId": 0,
+      "color": "#10B981",
+      "bounds": { "minX": -16, "minZ": -16, "maxX": 31, "maxZ": 31 },
+      "area": 1024.0,
+      "chunks": [[-1, -1], [0, -1], [-1, 0], [0, 0]],
+      "points": []
+    }
+  ],
+  "stats": { "nodes": 2, "segments": 1, "places": 1, "divisions": 1, "lengthBlocks": 323.56, "layers": [0] }
 }</pre>
         </div>
       </div>
@@ -601,7 +622,8 @@
         "sha256": "e81d...",
         "bytes": 1842,
         "nodes": 2,
-        "segments": 1
+        "segments": 1,
+        "divisions": 1
       }
     }
   ]
@@ -880,8 +902,29 @@ export function renderMap(ctx, view, tileCache, dim, roads, onTileLoaded) {
     }
   }
 
-  // 2) Draw HowToGo road segments
+  // 2) Draw administrative division chunks/polygons under roads
   if (!roads) return;
+  for (const div of roads.divisions || []) {
+    ctx.fillStyle = `${div.color}38`;
+    for (const [cx, cz] of div.chunks || []) {
+      const sx = toX(cx * 16);
+      const sy = toY(cz * 16);
+      const sz = 16 * view.pixelsPerBlock;
+      if (sx + sz < 0 || sy + sz < 0 || sx > view.width || sy > view.height) continue;
+      ctx.fillRect(sx, sy, sz, sz);
+    }
+    if ((div.chunks || []).length === 0 && (div.points || []).length >= 3) {
+      ctx.beginPath();
+      ctx.moveTo(toX(div.points[0][0]), toY(div.points[0][1]));
+      for (let i = 1; i < div.points.length; i++) {
+        ctx.lineTo(toX(div.points[i][0]), toY(div.points[i][1]));
+      }
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  // 3) Draw HowToGo road segments
   const colorMap = Object.fromEntries(roads.classes.map((c) => [c.id, c.color]));
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
@@ -929,6 +972,7 @@ export function renderMap(ctx, view, tileCache, dim, roads, onTileLoaded) {
   dimensions = []
   export_landscape = true
   export_roads = true
+  export_divisions = true
   max_tile_radius_regions = 0
   bounds_enabled = false
   bounds_min_x = -2048

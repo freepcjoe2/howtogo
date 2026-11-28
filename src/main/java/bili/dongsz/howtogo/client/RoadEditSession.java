@@ -424,12 +424,15 @@ public final class RoadEditSession {
             }
             Destination place = manualPlace(node);
             PlaceDetails initial = PlaceDetailStore.detailsOf(place);
+            if (!node.address().isEmpty()) {
+                initial = initial.withAddress(initial.address().mergeOver(node.address()));
+            }
             Screen parent = Screens.current();
             Screens.set(new RoadNameScreen(parent,
                     RoadNameScreen.TITLE_PLACE_EDIT, node.name(), node.placeKind(),
                     // The station rule is asked here, where the node is known, so the screen can keep itself open and say why rather than closing on a refused change.
                     kind -> kind != PlaceKind.STATION || places.stationAllowed(nodeId),
-                    initial, anchorX, anchorY,
+                    initial, place, anchorX, anchorY,
                     (name, kind, details) -> applyPlaceEdit(places, nodeId, name, kind, details),
                     onCancel));
         };
@@ -452,6 +455,9 @@ public final class RoadEditSession {
             }
             Destination place = manualPlace(node);
             PlaceDetails initial = PlaceDetailStore.detailsOf(place);
+            if (!node.address().isEmpty()) {
+                initial = initial.withAddress(initial.address().mergeOver(node.address()));
+            }
             Screen parent = Screens.current();
             // Centred rather than beside a cursor: this was opened from a details card, so the usual anchor has nothing to point at.
             double anchorX = widthOf(parent, 320) / 2.0;
@@ -459,7 +465,7 @@ public final class RoadEditSession {
             Screens.set(new RoadNameScreen(parent,
                     RoadNameScreen.TITLE_PLACE_EDIT, node.name(), node.placeKind(),
                     kind -> kind != PlaceKind.STATION || places.stationAllowed(nodeId),
-                    initial, anchorX, anchorY,
+                    initial, place, anchorX, anchorY,
                     (name, kind, details) -> applyPlaceEdit(places, nodeId, name, kind, details)));
         };
     }
@@ -485,6 +491,10 @@ public final class RoadEditSession {
         RoadStore.markDirty();
         RoadNode stored = RoadStore.get().node(nodeId);
         if (stored != null) {
+            if (!stored.address().equals(details.address())) {
+                stored.setAddress(details.address());
+                RoadStore.markDirty();
+            }
             PlaceDetailStore.put(manualPlace(stored), details);
         }
     }

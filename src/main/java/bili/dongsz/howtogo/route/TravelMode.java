@@ -21,7 +21,8 @@ public enum TravelMode {
             RoadClass.ROAD, 5.612,
             RoadClass.PATH, 4.0,
             RoadClass.WATER, 8.0,
-            RoadClass.ICE, 4.317)),
+            RoadClass.ICE, 4.317,
+            RoadClass.AIR, 25.0)),
     /**
      * Public transport: the rail, water and ice lines (ice is how a boat travels fast).
      * This table is only the riding half: walking to and from a station is planned in WALK over the same network and joined at stations (TransitPlanner). Nothing walkable is in the transit table, or a route could be satisfied by walking the whole way and still be labelled transit.
