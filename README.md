@@ -20,7 +20,7 @@
 2. **Updated Xaero Compatibility** — Built directly against **Xaero's World Map `1.47.0`** and **Xaero's Minimap `26.4.2`**.
 3. **TerraFirmaGreg-Modern (TFG) Ready** — Supports **Create + Create: Steam 'n' Rails** (`#create:tracks`, `railways:track_*`, `railways:track_station`), recognizes **TerraFirmaCraft** water fluids (`tfc:fluid/salt_water`, `spring_water`, `river_water`) in web-map tile rendering, and exports/syncs custom dimensions (`beneath:the_beneath`, `ad_astra:*`) by default (`dimensions = []`).
 4. **Built-in Optional Server-to-Client Road Sync (`[sync]`)** — Dedicated-server-safe `howtogo:sync` channel (with `IGNORE_ALL_VERSION` so vanilla/unmodded clients and servers stay unaffected), automatic client download from `config/howtogo/server/`, and OP-only manual upload via `/htg upload`.
-5. **Scheduled HTTPS Landscape & Roadmap Export (`[web_export]`)** — Reads world `.mca` regions strictly read-only on a background thread every 2 hours (`interval_minutes = 120`), renders shaded `512×512` RGBA PNG terrain tiles (`1 px = 1 block`, Nether ceiling & TFC water aware), packages `RoadMapSnapshot` JSON, and pushes deltas over HTTPS to **Cloudflare D1** (with optional block bounding-box clipping `bounds_*` and road-proximity tile filtering `only_regions_near_roads`).
+5. **Unified Embedded HTTP Map Export (`[web_export]` + Merged `tfg-online/helper`)** — Embeds a zero-dependency pull HTTP server (port `8788`, Bearer auth, `ETag`/`304`, CORS, 2-hour `<world>/tfgonline-cache` pre-bake) serving compact gzipped `512×512` **`TFGT v3`** terrain snapshots (`.mca` + live non-generating loaded chunks, Nether ceiling & TFC water depth aware), **Roadmap** (`RoadMapSnapshot` v3 JSON), and **Administration Map** (`admin-map` v1 hierarchy + chunk/polygon boundaries + resolved POI addresses) — 100% compatible with `Histar4522/tfg-online` Cloudflare Workers and partial-map bounds filtering (`bounds_*`, `only_regions_near_roads`).
 6. **Grid-City Editor & Boat Routing Upgrades** — Manual **`roadId`** grouping (`J` join / `U` split) for grid cities, direct **single-segment deletion** (`Delete` / `Shift + Delete`) without deleting junction dots, and **`RoadClass.WATER` boat routing** enabled in **Walk** mode without requiring Transit Lines (with `Drive` mode removed as TFG has no cars).
 
 ---
@@ -90,17 +90,17 @@ Install the same Joe City How To Go jar on both the **Forge 1.20.1 server** (no 
 
 ---
 
-## Website HTTPS Export (Cloudflare D1)
+## Unified Web Export HTTP API (`TFGT v3` + Roadmap + Administration Map) *(v0.4.3)*
 
-To display both **world terrain** (`512×512` RGBA PNG tiles, `1 px = 1 block`) and **Joe City How To Go road networks & administrative divisions** (`roads.json` including `divisions[]` and resolved POI addresses + `manifest.json`) on a **Cloudflare Pages / Workers + D1** website:
+HowToGo merges `Histar4522/tfg-online/helper` into an embedded pull-based HTTP server inside the Forge server (`config/howtogo-common.toml` `[web_export]` or `TFG_HELPER_*` env vars), exposing:
 
-- Enable `[web_export]` in `config/howtogo-common.toml` (`enabled = true`, `endpoint_url`, `auth_token`, `interval_minutes = 120`, `export_divisions = true`).
-- **Partial-map syncing**:
-  - `bounds_enabled = true` + `bounds_min_x` / `bounds_max_x` / `bounds_min_z` / `bounds_max_z` — clips terrain pixels at region edges and filters `roads.json` segments/POIs to the configured box.
-  - `only_regions_near_roads = true` + `road_tile_padding_regions` — exports only terrain regions near drawn roads/POIs.
-  - `max_tile_radius_regions` — limits tile radius around `(0, 0)`.
-- Trigger or inspect exports anytime with `/htgexport status`, `/htgexport now`, or `/htgexport full`.
-- **Full API reference, Cloudflare Worker (`worker.js` + `schema.sql` + `wrangler.toml`) D1 setup, and Canvas overlay snippet**:
+- **`GET /health`**, **`GET /api/v1/dimensions`** — Server readiness, capabilities, and dimension summaries.
+- **Terrain (`TFGT v3`)**: **`GET /api/v1/regions?dim=<dim>`**, **`GET /api/v1/regions/:dim/:rx/:rz`** — Gzipped `512×512` (`1 px = 1 block`) 6-plane terrain binaries (`cover`, exact Y, `waterDepth`, `MapColor`, seabed `floorMapColor`) with live loaded-chunk overlay and `ETag`/`304`.
+- **Roadmap**: **`GET /api/v1/roadmap?dim=<dim>`** *(or `/api/v1/roads`)* — Full `RoadMapSnapshot` v3 semi-vector roads, classes, graph nodes, and POIs with resolved addresses.
+- **Administration Map**: **`GET /api/v1/admin-map?dim=<dim>`** *(or `/api/v1/divisions`)* — Full `Region > Province > City > District` hierarchy, ancestor/child links, chunk & polygon geometry, colors, and POI-to-division bindings.
+- **Partial-map filtering**: `bounds_enabled` + `bounds_min_x/max_x/min_z/max_z`, `only_regions_near_roads` + `road_tile_padding_regions`, and `max_tile_radius_regions`.
+- Trigger snapshots or manage the HTTP listener anytime with `/htgexport [status|refresh|now|full|start|stop]` or `/tfghelper [status|refresh]`.
+- **Full API reference, `TFGT v3` binary spec, Cloudflare Worker pull proxy (`cloudflare:sockets` note), and Canvas rendering guide**:
   - Markdown (best for reading on GitHub): [docs/cloudflare-web-export.md](docs/cloudflare-web-export.md)
   - Standalone offline HTML API page: [docs/web-export-api.html](docs/web-export-api.html)
 
@@ -124,8 +124,9 @@ To display both **world terrain** (`512×512` RGBA PNG tiles, `1 px = 1 block`) 
 | `/htg tts [on\|off\|test]` | Toggle or test text-to-speech (TTS) navigation announcements |
 | `/htg selftest` | Run built-in self-checks on the open world |
 
-### Server OP Command (`/htgexport`)
-- `/htgexport [status|now|full]` — Check status, run an incremental HTTPS export, or force a full re-upload.
+### Server OP Commands (`/htgexport`, `/tfghelper`)
+- `/htgexport [status|refresh|now|full|start|stop]` — Inspect status, rebuild `TFGT v3` / roadmap / admin-map caches, or start/stop the HTTP server.
+- `/tfghelper [status|refresh]` — Compatible TFG Online Helper command aliases.
 
 ---
 
@@ -134,9 +135,9 @@ To display both **world terrain** (`512×512` RGBA PNG tiles, `1 px = 1 block`) 
 - **Client config**: `config/howtogo-client.toml` (colors, HUD mode/size/zoom, GUI map scale, road label style, routing tolerances, mod integrations)
 - **Common / Server config**: `config/howtogo-common.toml`
   - `[sync]`: `enabled`, `poll_interval_seconds`, `upload_permission_level`, `max_network_bytes`
-  - `[web_export]`: `enabled`, `endpoint_url`, `allow_insecure_http`, `auth_token`, `interval_minutes`, `startup_delay_seconds`, `dimensions`, `export_landscape`, `export_roads`, `export_divisions`, `max_tile_radius_regions`, `bounds_enabled`, `bounds_min_x/max_x/min_z/max_z`, `only_regions_near_roads`, `road_tile_padding_regions`, `request_timeout_seconds`, `command_permission_level`
+  - `[web_export]`: `enabled`, `bind_address`, `port`, `auth_token`, `cache_ttl_seconds`, `snapshot_interval_seconds`, `snapshot_dimensions`, `include_live_loaded_chunks`, `dimensions`, `export_landscape`, `export_roads`, `export_divisions`, `max_tile_radius_regions`, `bounds_enabled`, `bounds_min_x/max_x/min_z/max_z`, `only_regions_near_roads`, `road_tile_padding_regions`, `command_permission_level` *(overridable via `TFG_HELPER_*` env vars)*
 - **Client world & dimension data**: `config/howtogo/<world>/<dimension>.json`
-- **Server sync & export cache**: `config/howtogo/server/` (`web_export_state.json`)
+- **Server sync & snapshot cache**: `config/howtogo/server/` and `<world>/tfgonline-cache/`
 
 ---
 

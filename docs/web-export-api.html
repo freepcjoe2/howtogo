@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>HowToGo Web Export API (v1) — Cloudflare D1</title>
+  <title>HowToGo Unified Export API (v1 · v0.4.3) — Exact Return Reference</title>
   <style>
     :root {
       --bg: #0d1117;
@@ -15,11 +15,11 @@
       --accent: #3fa9f5;
       --green: #3fd07a;
       --amber: #f5a623;
-      --red: #f85149;
-      --badge-put-bg: rgba(245, 166, 35, 0.14);
-      --badge-put-fg: #f5a623;
+      --purple: #c084fc;
       --badge-get-bg: rgba(63, 208, 122, 0.14);
       --badge-get-fg: #3fd07a;
+      --badge-bin-bg: rgba(192, 132, 252, 0.14);
+      --badge-bin-fg: #c084fc;
       --shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
       --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
       --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", Roboto, sans-serif;
@@ -35,16 +35,15 @@
       --accent: #0969da;
       --green: #1a7f37;
       --amber: #9a6700;
-      --red: #cf222e;
-      --badge-put-bg: rgba(154, 103, 0, 0.12);
-      --badge-put-fg: #9a6700;
+      --purple: #8250df;
       --badge-get-bg: rgba(26, 127, 55, 0.12);
       --badge-get-fg: #1a7f37;
+      --badge-bin-bg: rgba(130, 80, 223, 0.12);
+      --badge-bin-fg: #8250df;
       --shadow: 0 4px 16px rgba(31, 35, 40, 0.08);
     }
 
     * { box-sizing: border-box; }
-
     body {
       margin: 0;
       background: var(--bg);
@@ -53,295 +52,79 @@
       line-height: 1.6;
       font-size: 15px;
     }
-
     a { color: var(--accent); text-decoration: none; }
     a:hover { text-decoration: underline; }
-
-    .layout {
-      display: grid;
-      grid-template-columns: 270px minmax(0, 1fr);
-      min-height: 100vh;
-    }
-
+    .layout { display: grid; grid-template-columns: 270px minmax(0, 1fr); min-height: 100vh; }
     .sidebar {
-      position: sticky;
-      top: 0;
-      height: 100vh;
-      overflow-y: auto;
-      padding: 24px 18px;
-      background: var(--bg-elev);
-      border-right: 1px solid var(--border);
+      position: sticky; top: 0; height: 100vh; overflow-y: auto;
+      padding: 24px 18px; background: var(--bg-elev); border-right: 1px solid var(--border);
     }
-
-    .brand {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      margin-bottom: 6px;
-    }
-
-    .brand h1 {
-      font-size: 17px;
-      margin: 0;
-      letter-spacing: -0.01em;
-    }
-
+    .brand { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+    .brand h1 { font-size: 17px; margin: 0; letter-spacing: -0.01em; }
     .pill {
-      display: inline-block;
-      padding: 2px 8px;
-      font-size: 11px;
-      font-weight: 600;
-      border-radius: 999px;
-      background: rgba(63, 169, 245, 0.15);
-      color: var(--accent);
+      display: inline-block; padding: 2px 8px; font-size: 11px; font-weight: 600;
+      border-radius: 999px; background: rgba(63, 169, 245, 0.15); color: var(--accent);
       border: 1px solid rgba(63, 169, 245, 0.35);
     }
-
-    .subtitle {
-      margin: 0 0 18px;
-      color: var(--muted);
-      font-size: 12.5px;
-    }
-
+    .subtitle { margin: 0 0 18px; color: var(--muted); font-size: 12.5px; }
     .theme-btn {
-      width: 100%;
-      padding: 7px 10px;
-      margin-bottom: 18px;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      background: var(--bg);
-      color: var(--text);
-      font: inherit;
-      font-size: 12.5px;
-      cursor: pointer;
+      width: 100%; padding: 7px 10px; margin-bottom: 18px; border-radius: 8px;
+      border: 1px solid var(--border); background: var(--bg); color: var(--text);
+      font: inherit; font-size: 12.5px; cursor: pointer;
     }
     .theme-btn:hover { border-color: var(--accent); }
-
-    .nav-group {
-      margin-bottom: 14px;
-    }
+    .nav-group { margin-bottom: 14px; }
     .nav-label {
-      font-size: 11px;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      color: var(--muted);
-      margin: 0 0 6px 8px;
+      font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em;
+      color: var(--muted); margin: 0 0 6px 8px;
     }
-    .nav-link {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 6px 8px;
-      border-radius: 6px;
-      color: var(--text);
-      font-size: 13.5px;
-    }
-    .nav-link:hover {
-      background: rgba(63, 169, 245, 0.1);
-      text-decoration: none;
-    }
-
-    .main {
-      padding: 36px clamp(20px, 4vw, 56px) 80px;
-      max-width: 1040px;
-    }
-
-    header.hero {
-      padding-bottom: 24px;
-      border-bottom: 1px solid var(--border);
-      margin-bottom: 32px;
-    }
-
-    header.hero h2 {
-      font-size: 28px;
-      margin: 0 0 8px;
-      letter-spacing: -0.02em;
-    }
-
-    header.hero p {
-      margin: 0;
-      color: var(--muted);
-      max-width: 72ch;
-    }
-
-    .flow {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-      gap: 12px;
-      margin: 22px 0 8px;
-    }
-
-    .flow-card {
-      background: var(--bg-elev);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 14px;
-    }
-    .flow-step {
-      font-size: 11px;
-      font-weight: 700;
-      color: var(--accent);
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-    }
-    .flow-title {
-      font-weight: 600;
-      margin: 4px 0 2px;
-    }
-    .flow-desc {
-      font-size: 12.5px;
-      color: var(--muted);
-      margin: 0;
-    }
-
-    section {
-      margin-bottom: 44px;
-      scroll-margin-top: 20px;
-    }
-
-    section > h3 {
-      font-size: 20px;
-      margin: 0 0 12px;
-      padding-bottom: 8px;
-      border-bottom: 1px solid var(--border);
-    }
-
-    h4 {
-      font-size: 15.5px;
-      margin: 20px 0 8px;
-    }
-
+    .nav-link { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 6px; color: var(--text); font-size: 13.5px; }
+    .nav-link:hover { background: rgba(63, 169, 245, 0.1); text-decoration: none; }
+    .main { padding: 36px clamp(20px, 4vw, 56px) 80px; max-width: 1120px; }
+    header.hero { padding-bottom: 24px; border-bottom: 1px solid var(--border); margin-bottom: 32px; }
+    header.hero h2 { font-size: 28px; margin: 0 0 8px; letter-spacing: -0.02em; }
+    header.hero p { margin: 0; color: var(--muted); max-width: 78ch; }
+    section { margin-bottom: 44px; scroll-margin-top: 20px; }
+    section > h3 { font-size: 20px; margin: 0 0 12px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+    h4 { font-size: 15.5px; margin: 20px 0 8px; }
     .card {
-      background: var(--bg-elev);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 18px 20px;
-      margin: 16px 0;
-      box-shadow: var(--shadow);
+      background: var(--bg-elev); border: 1px solid var(--border); border-radius: 10px;
+      padding: 18px 20px; margin: 16px 0; box-shadow: var(--shadow);
     }
-
-    .endpoint-head {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 10px;
-      margin-bottom: 10px;
-    }
-
-    .method {
-      font-family: var(--mono);
-      font-size: 12px;
-      font-weight: 700;
-      padding: 3px 8px;
-      border-radius: 6px;
-    }
-    .method.put { background: var(--badge-put-bg); color: var(--badge-put-fg); }
+    .endpoint-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
+    .method { font-family: var(--mono); font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 6px; }
     .method.get { background: var(--badge-get-bg); color: var(--badge-get-fg); }
-
-    .path {
-      font-family: var(--mono);
-      font-size: 14px;
-      font-weight: 600;
-      word-break: break-all;
-    }
-
+    .method.bin { background: var(--badge-bin-bg); color: var(--badge-bin-fg); }
+    .path { font-family: var(--mono); font-size: 14px; font-weight: 600; word-break: break-all; }
     code {
-      font-family: var(--mono);
-      font-size: 0.9em;
-      background: var(--bg-code);
-      padding: 2px 5px;
-      border-radius: 4px;
-      border: 1px solid var(--border);
+      font-family: var(--mono); font-size: 0.88em; background: var(--bg-code);
+      padding: 2px 5px; border-radius: 4px; border: 1px solid var(--border);
     }
-
-    .code-wrap {
-      position: relative;
-      margin: 12px 0;
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      background: var(--bg-code);
-      overflow: hidden;
-    }
-
+    .code-wrap { position: relative; margin: 12px 0; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-code); overflow: hidden; }
     .code-bar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 6px 12px;
-      border-bottom: 1px solid var(--border);
-      font-size: 12px;
-      color: var(--muted);
-      background: var(--bg-elev);
+      display: flex; align-items: center; justify-content: space-between; padding: 6px 12px;
+      border-bottom: 1px solid var(--border); font-size: 12px; color: var(--muted); background: var(--bg-elev);
     }
-
     .copy-btn {
-      border: 1px solid var(--border);
-      background: var(--bg);
-      color: var(--text);
-      font-size: 11.5px;
-      padding: 3px 9px;
-      border-radius: 5px;
-      cursor: pointer;
+      border: 1px solid var(--border); background: var(--bg); color: var(--text);
+      font-size: 11.5px; padding: 3px 9px; border-radius: 5px; cursor: pointer;
     }
     .copy-btn:hover { border-color: var(--accent); }
-
-    pre {
-      margin: 0;
-      padding: 14px;
-      overflow-x: auto;
-      font-family: var(--mono);
-      font-size: 12.5px;
-      line-height: 1.5;
-    }
-
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      margin: 12px 0;
-      font-size: 13.5px;
-    }
-    th, td {
-      text-align: left;
-      padding: 8px 10px;
-      border-bottom: 1px solid var(--border);
-      vertical-align: top;
-    }
-    th {
-      color: var(--muted);
-      font-weight: 600;
-      font-size: 12px;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-    }
-
+    pre { margin: 0; padding: 14px; overflow-x: auto; font-family: var(--mono); font-size: 12.5px; line-height: 1.5; }
+    table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 13.5px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
     .note {
-      border-left: 3px solid var(--accent);
-      background: rgba(63, 169, 245, 0.08);
-      padding: 10px 14px;
-      border-radius: 0 8px 8px 0;
-      margin: 12px 0;
-      font-size: 13.5px;
+      border-left: 3px solid var(--accent); background: rgba(63, 169, 245, 0.08);
+      padding: 10px 14px; border-radius: 0 8px 8px 0; margin: 12px 0; font-size: 13.5px;
     }
-
     .warn {
-      border-left: 3px solid var(--amber);
-      background: rgba(245, 166, 35, 0.08);
-      padding: 10px 14px;
-      border-radius: 0 8px 8px 0;
-      margin: 12px 0;
-      font-size: 13.5px;
+      border-left: 3px solid var(--amber); background: rgba(245, 166, 35, 0.08);
+      padding: 10px 14px; border-radius: 0 8px 8px 0; margin: 12px 0; font-size: 13.5px;
     }
-
     @media (max-width: 860px) {
       .layout { grid-template-columns: 1fr; }
-      .sidebar {
-        position: static;
-        height: auto;
-        border-right: none;
-        border-bottom: 1px solid var(--border);
-      }
+      .sidebar { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--border); }
     }
   </style>
 </head>
@@ -350,610 +133,331 @@
   <aside class="sidebar">
     <div class="brand">
       <h1>HowToGo API</h1>
-      <span class="pill">v1 · D1</span>
+      <span class="pill">v1 · v0.4.3</span>
     </div>
-    <p class="subtitle">Minecraft 1.20.1 Forge · Landscape &amp; Roadmap HTTPS Sync</p>
+    <p class="subtitle">Forge 1.20.1 · Exact Schema &amp; Return Values</p>
     <button id="themeToggle" class="theme-btn" type="button">Switch to Light Theme</button>
 
     <div class="nav-group">
       <div class="nav-label">Protocol</div>
-      <a class="nav-link" href="#overview">Overview &amp; 2h Sync</a>
-      <a class="nav-link" href="#auth">Auth &amp; Headers</a>
+      <a class="nav-link" href="#overview">Overview (v0.4.3)</a>
+      <a class="nav-link" href="#auth">Auth, Status &amp; Errors</a>
+      <a class="nav-link" href="#dims">Dimension Aliases</a>
     </div>
     <div class="nav-group">
-      <div class="nav-label">Ingest (Server → CF)</div>
-      <a class="nav-link" href="#put-tile">PUT Landscape Tile</a>
-      <a class="nav-link" href="#put-roads">PUT Dimension Roads</a>
-      <a class="nav-link" href="#put-manifest">PUT Manifest</a>
+      <div class="nav-label">Discovery</div>
+      <a class="nav-link" href="#health">GET /health</a>
+      <a class="nav-link" href="#dimensions">GET /api/v1/dimensions</a>
     </div>
     <div class="nav-group">
-      <div class="nav-label">Public Read (Web)</div>
-      <a class="nav-link" href="#public-read">GET Map Assets</a>
+      <div class="nav-label">Terrain (TFGT v3)</div>
+      <a class="nav-link" href="#regions">GET /api/v1/regions</a>
+      <a class="nav-link" href="#tfgt-binary">GET /api/v1/regions/:dim/:rx/:rz</a>
     </div>
     <div class="nav-group">
-      <div class="nav-label">Cloudflare D1</div>
-      <a class="nav-link" href="#d1-worker">Worker + D1 Code</a>
-      <a class="nav-link" href="#frontend">Canvas Rendering</a>
-      <a class="nav-link" href="#mc-config">Server Config</a>
+      <div class="nav-label">HowToGo Maps</div>
+      <a class="nav-link" href="#roadmap">GET /api/v1/roadmap</a>
+      <a class="nav-link" href="#admin-map">GET /api/v1/admin-map</a>
+    </div>
+    <div class="nav-group">
+      <div class="nav-label">Integration</div>
+      <a class="nav-link" href="#ts-types">TypeScript Interfaces</a>
+      <a class="nav-link" href="#cf-worker">Cloudflare Worker</a>
+      <a class="nav-link" href="#mc-config">Server Config &amp; Commands</a>
     </div>
   </aside>
 
   <main class="main">
     <header class="hero" id="overview">
-      <h2>HowToGo Web Export HTTP Protocol (v1)</h2>
+      <h2>HowToGo Unified Embedded HTTP Export API (v1)</h2>
       <p>
-        Push-based HTTPS API for publishing Minecraft world terrain tiles (<code>512×512</code> RGBA PNGs,
-        <code>1 px = 1 block</code>) and HowToGo road networks from a <strong>Forge 1.20.1</strong> server
-        to a <strong>Cloudflare Worker + D1</strong> website every 2 hours.
+        Exhaustive field-by-field contract for HowToGo's embedded pull HTTP server (merged with
+        <code>Histar4522/tfg-online/helper</code>; <strong>publishing in HowToGo v0.4.3</strong>). Every endpoint
+        return field, type, allowed enum value, omission rule, empty state, and error status is specified below.
       </p>
-
-      <div class="flow">
-        <div class="flow-card">
-          <div class="flow-step">1. Server (2h)</div>
-          <div class="flow-title">Incremental Scan</div>
-          <p class="flow-desc">Reads <code>.mca</code> regions read-only and hashes <code>config/howtogo/server/</code> roads.</p>
-        </div>
-        <div class="flow-card">
-          <div class="flow-step">2. HTTPS PUT</div>
-          <div class="flow-title">Delta Upload</div>
-          <p class="flow-desc">Uploads only changed PNG tiles &amp; <code>roads.json</code>, then commits <code>manifest.json</code>.</p>
-        </div>
-        <div class="flow-card">
-          <div class="flow-step">3. Cloudflare D1</div>
-          <div class="flow-title">SQLite Edge DB</div>
-          <p class="flow-desc">Worker validates Bearer token and stores BLOBs + SHA-256 metadata in <code>HOWTOGO_DB</code>.</p>
-        </div>
-        <div class="flow-card">
-          <div class="flow-step">4. Website GET</div>
-          <div class="flow-title">Interactive Map</div>
-          <p class="flow-desc">Frontend fetches <code>manifest.json</code>, caches PNG tiles by SHA-256, and draws roads.</p>
-        </div>
-      </div>
     </header>
 
     <section id="auth">
-      <h3>Authentication, Headers &amp; Retries</h3>
-      <p>
-        Every ingest request is sent via TLS (<code>https://</code> enforced unless
-        <code>allow_insecure_http = true</code> for local testing) using Java's <code>HttpClient</code>.
-      </p>
+      <h3>HTTP Methods, Headers, Caching &amp; Exact Error Responses</h3>
       <table>
-        <thead>
-          <tr><th>Header</th><th>Value</th><th>Notes</th></tr>
-        </thead>
+        <thead><tr><th>Aspect</th><th>Exact Behavior / Values</th></tr></thead>
         <tbody>
-          <tr>
-            <td><code>Authorization</code></td>
-            <td><code>Bearer &lt;auth_token&gt;</code></td>
-            <td>Sent whenever <code>web_export.auth_token</code> is non-blank. Verify with constant-time compare.</td>
-          </tr>
-          <tr>
-            <td><code>X-HowToGo-Protocol</code></td>
-            <td><code>1</code></td>
-            <td>Protocol version identifier.</td>
-          </tr>
-          <tr>
-            <td><code>X-HowToGo-Sha256</code></td>
-            <td><code>&lt;64-char hex&gt;</code></td>
-            <td>Lowercase SHA-256 digest of the raw request body. Useful as an edge ETag and cache key.</td>
-          </tr>
-          <tr>
-            <td><code>Content-Type</code></td>
-            <td><code>image/png</code> or <code>application/json; charset=utf-8</code></td>
-            <td>Stored in KV metadata and echoed back on public <code>GET</code> responses.</td>
-          </tr>
-          <tr>
-            <td><code>User-Agent</code></td>
-            <td><code>HowToGo-Forge-1.20.1</code></td>
-            <td>Identifying client agent string.</td>
-          </tr>
+          <tr><td>Methods</td><td><code>GET</code>, <code>HEAD</code> (headers + <code>Content-Length</code>, empty body), <code>OPTIONS</code> (<code>204 No Content</code>). Others → <code>405</code>.</td></tr>
+          <tr><td>Auth</td><td><code>Authorization: Bearer &lt;auth_token&gt;</code> required on all <code>/api/v1/*</code> routes when configured (constant-time <code>MessageDigest.isEqual</code>). <code>GET /health</code> is always public.</td></tr>
+          <tr><td>CORS</td><td><code>Access-Control-Allow-Origin: *</code> · <code>Access-Control-Allow-Methods: GET, HEAD, OPTIONS</code> · <code>Access-Control-Allow-Headers: Authorization, If-None-Match</code> · <code>Access-Control-Expose-Headers: ETag, X-HowToGo-Content-Hash</code></td></tr>
+          <tr><td>ETags</td><td>Supports single tags, comma lists, and <code>*</code> in <code>If-None-Match</code> → <code>304 Not Modified</code>. Roadmap &amp; Admin Map hashes ignore <code>generatedAt</code> so unchanged graphs always hit <code>304</code>.</td></tr>
         </tbody>
       </table>
 
-      <div class="note">
-        <strong>Retry &amp; Atomic Commit Rules:</strong> The exporter retries up to <strong>3 attempts</strong>
-        (<code>1s</code>, then <code>3s</code> backoff) on network failures, HTTP <code>429</code>, or
-        <code>5xx</code> responses. Other <code>4xx</code> errors (such as <code>401</code>) abort the run immediately.
-        <code>manifest.json</code> is always uploaded <strong>last</strong>, after every changed tile and road file succeeds.
-      </div>
+      <table>
+        <thead><tr><th>Status</th><th><code>error.code</code></th><th>Exact Returned <code>error.message</code> &amp; Cause</th></tr></thead>
+        <tbody>
+          <tr><td><code>400</code></td><td><code>BAD_REQUEST</code></td><td><code>"Invalid dimension identifier"</code> — contains <code>..</code> or fails <code>^[a-zA-Z0-9_.:-]+$</code>.</td></tr>
+          <tr><td><code>401</code></td><td><code>UNAUTHORIZED</code></td><td><code>"Invalid Bearer token"</code> — missing or wrong Bearer token on <code>/api/v1/*</code>.</td></tr>
+          <tr><td><code>404</code></td><td><code>NOT_FOUND</code></td><td><code>"Route not found"</code>, <code>"Region not found"</code>, <code>"Roadmap not available for dimension"</code>, or <code>"Administration map not available for dimension"</code>.</td></tr>
+          <tr><td><code>405</code></td><td><code>METHOD_NOT_ALLOWED</code></td><td><code>"Use GET or HEAD"</code>.</td></tr>
+          <tr><td><code>500</code></td><td><code>INTERNAL_ERROR</code></td><td>Unexpected server exception message.</td></tr>
+        </tbody>
+      </table>
     </section>
 
-    <section id="put-tile">
-      <h3>Ingest Endpoints (Forge Server → Cloudflare Worker)</h3>
+    <section id="dims">
+      <h3>Dimension Identifiers</h3>
+      <table>
+        <thead><tr><th>Accepted Query / Path Values</th><th>Canonical <code>id</code></th><th><code>shortId</code></th><th><code>slug</code></th></tr></thead>
+        <tbody>
+          <tr><td><code>overworld</code>, <code>minecraft:overworld</code>, <code>minecraft_overworld</code></td><td><code>"minecraft:overworld"</code></td><td><code>"overworld"</code></td><td><code>"minecraft_overworld"</code></td></tr>
+          <tr><td><code>the_nether</code>, <code>minecraft:the_nether</code>, <code>minecraft_the_nether</code></td><td><code>"minecraft:the_nether"</code></td><td><code>"the_nether"</code></td><td><code>"minecraft_the_nether"</code></td></tr>
+          <tr><td><code>the_end</code>, <code>minecraft:the_end</code>, <code>minecraft_the_end</code></td><td><code>"minecraft:the_end"</code></td><td><code>"the_end"</code></td><td><code>"minecraft_the_end"</code></td></tr>
+          <tr><td><code>beneath</code>, <code>beneath:the_beneath</code>, <code>beneath_the_beneath</code></td><td><code>"beneath:the_beneath"</code> *(or Nether fallback)*</td><td><code>"beneath"</code></td><td><code>"beneath_the_beneath"</code></td></tr>
+          <tr><td><code>ad_astra:moon</code>, <code>ad_astra_moon</code>, etc.</td><td><code>"&lt;ns&gt;:&lt;path&gt;"</code></td><td><code>"&lt;ns&gt;:&lt;path&gt;"</code></td><td><code>"&lt;ns&gt;_&lt;path&gt;"</code></td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="health">
+      <h3>Discovery Endpoints</h3>
 
       <div class="card">
         <div class="endpoint-head">
-          <span class="method put">PUT</span>
-          <span class="path">{endpoint_url}/v1/dimensions/{dimSlug}/tiles/{rx}/{rz}.png</span>
+          <span class="method get">GET</span>
+          <span class="path">/health</span>
         </div>
-        <p>
-          Uploads one shaded <code>512×512</code> 8-bit RGBA PNG tile for Anvil region <code>(rx, rz)</code>.
-          Scale is fixed at <strong>1 pixel = 1 block</strong>; ungenerated chunks inside the region are transparent (<code>alpha = 0</code>).
-        </p>
+        <p>Public health &amp; capability endpoint (<code>200 OK</code>, <code>application/json; charset=utf-8</code>).</p>
         <table>
-          <thead><tr><th>Parameter</th><th>Type</th><th>Description</th></tr></thead>
+          <thead><tr><th>Key</th><th>Type</th><th>Exact Return Values</th></tr></thead>
           <tbody>
-            <tr><td><code>dimSlug</code></td><td>string</td><td>Sanitized dimension ID (e.g. <code>minecraft_overworld</code>, <code>minecraft_the_nether</code>).</td></tr>
-            <tr><td><code>rx</code>, <code>rz</code></td><td>integer</td><td>Signed region coordinates matching <code>r.{rx}.{rz}.mca</code>. Pixel <code>(0,0)</code> is block <code>(rx*512, rz*512)</code>.</td></tr>
+            <tr><td><code>ok</code>, <code>mode</code>, <code>server</code></td><td>boolean, string, string</td><td>Always <code>true</code>, <code>"forge"</code>, <code>"howtogo"</code>.</td></tr>
+            <tr><td><code>formatVersion</code>, <code>resolution</code></td><td>int, int</td><td>Always <code>3</code> (<code>TFGT v3</code>), <code>512</code> (<code>512×512</code>).</td></tr>
+            <tr><td><code>roadmapVersion</code>, <code>adminMapVersion</code></td><td>int, int</td><td>Always <code>3</code>, <code>1</code>.</td></tr>
+            <tr><td><code>snapshotIntervalSec</code>, <code>uptimeSec</code></td><td>int, int</td><td>Background interval (<code>0..86400</code>) and uptime seconds (<code>&gt;= 0</code>).</td></tr>
+            <tr><td><code>minecraftVersion</code>, <code>worldName</code></td><td>string, string</td><td>Server MC version (e.g. <code>"1.20.1"</code>) and level name.</td></tr>
+            <tr><td><code>liveOverlay</code>, <code>boundsEnabled</code></td><td>boolean, boolean</td><td>Live loaded-chunk overlay flag and partial-bounds flag.</td></tr>
+            <tr><td><code>exportLandscape</code>, <code>exportRoads</code>, <code>exportDivisions</code></td><td>boolean</td><td>Individual TOML feature toggles.</td></tr>
+            <tr><td><code>capabilities</code></td><td>object</td><td><code>{ terrain: boolean, roadmap: boolean, adminMap: boolean }</code>.</td></tr>
           </tbody>
         </table>
-        <div class="code-wrap">
-          <div class="code-bar"><span>cURL smoke test</span><button class="copy-btn" type="button">Copy</button></div>
-          <pre>curl -X PUT "https://map.example.com/api/howtogo/v1/dimensions/minecraft_overworld/tiles/0/0.png" \
-  -H "Authorization: Bearer YOUR_SECRET_TOKEN" \
-  -H "X-HowToGo-Protocol: 1" \
-  -H "X-HowToGo-Sha256: $(sha256sum tile.png | awk '{print $1}')" \
-  -H "Content-Type: image/png" \
-  --data-binary @tile.png</pre>
-        </div>
       </div>
 
-      <div class="card" id="put-roads">
+      <div class="card" id="dimensions">
         <div class="endpoint-head">
-          <span class="method put">PUT</span>
-          <span class="path">{endpoint_url}/v1/dimensions/{dimSlug}/roads.json</span>
+          <span class="method get">GET</span>
+          <span class="path">/api/v1/dimensions</span>
         </div>
-        <p>
-          Uploads the serialized <code>RoadMapSnapshot</code> (schema <code>version: 3</code>) for one dimension,
-          generated from <code>config/howtogo/server/</code>.
-        </p>
+        <p>Returns <code>{ "dimensions": [...] }</code> for all permitted dimensions (empty <code>[]</code> if none permitted).</p>
         <table>
-          <thead><tr><th>Top-level Key</th><th>Type</th><th>Description</th></tr></thead>
+          <thead><tr><th>Field</th><th>Type</th><th>Exact Value</th></tr></thead>
           <tbody>
-            <tr><td><code>version</code></td><td>number</td><td>Snapshot schema version (<code>3</code>).</td></tr>
-            <tr><td><code>world</code>, <code>dimension</code></td><td>string</td><td>World folder/level name and dimension ID (e.g. <code>minecraft:overworld</code>).</td></tr>
-            <tr><td><code>generatedAt</code>, <code>theme</code></td><td>number, string</td><td>Unix epoch ms timestamp and palette hint (<code>"dark"</code> or <code>"light"</code>).</td></tr>
-            <tr><td><code>bounds</code></td><td>object</td><td><code>{ minX, minZ, maxX, maxZ }</code> spanning all nodes, segments, and places.</td></tr>
-            <tr><td><code>classes[]</code></td><td>array</td><td>Road classes: <code>{ id, color, width }</code> (e.g. <code>HIGHWAY</code>, <code>ROAD</code>, <code>RAIL</code>).</td></tr>
-            <tr><td><code>nodes[]</code></td><td>array</td><td>Graph vertices: <code>{ id, x, y, z, type, placeKind, name? }</code>.</td></tr>
-            <tr><td><code>segments[]</code></td><td>array</td><td>Road segments: <code>{ id, roadClass, y, layer, from, to, direction, name?, points: [[x,z]...], curve?: [[x,z]...] }</code>.</td></tr>
-            <tr><td><code>places[]</code></td><td>array</td><td>POI landmarks exported from POI nodes: <code>{ id, name, x, y, z, kind, source, tags, favorite, description, descriptionTruncated, address? }</code> (where optional <code>address</code> carries resolved <code>district</code>, <code>city</code>, <code>province</code>, <code>region</code>, <code>street</code>, <code>streetNumber</code>, <code>western</code>, <code>eastern</code>).</td></tr>
-            <tr><td><code>divisions[]</code></td><td>array</td><td>Administrative divisions: <code>{ id, level, levelId, name, parentId, color, bounds, area, chunks: [[cx,cz]...], points: [[x,z]...] }</code>.</td></tr>
-            <tr><td><code>stats</code></td><td>object</td><td><code>{ nodes, segments, places, divisions, lengthBlocks, layers }</code>.</td></tr>
+            <tr><td><code>id</code>, <code>shortId</code>, <code>slug</code></td><td>string</td><td>Canonical ID, short alias, and sanitized file slug.</td></tr>
+            <tr><td><code>hasTerrain</code>, <code>hasRoadmap</code>, <code>hasDivisions</code></td><td>boolean</td><td>True when enabled and backing level/road data exists.</td></tr>
+            <tr><td><code>regionCount</code>, <code>nodeCount</code>, <code>segmentCount</code>, <code>placeCount</code>, <code>divisionCount</code></td><td>int (&gt;= 0)</td><td>Counts after applying <code>bounds_*</code>, radius, and road-proximity filters (<code>0</code> when disabled).</td></tr>
           </tbody>
         </table>
-        <div class="code-wrap">
-          <div class="code-bar"><span>Example roads.json</span><button class="copy-btn" type="button">Copy</button></div>
-          <pre>{
-  "version": 3,
-  "world": "MyServerWorld",
-  "dimension": "minecraft:overworld",
-  "generatedAt": 1764244800123,
-  "empty": false,
-  "theme": "dark",
-  "bounds": { "minX": -240, "minZ": -120, "maxX": 512, "maxZ": 400 },
-  "classes": [
-    { "id": "HIGHWAY", "color": "#3FA9F5", "width": 5 },
-    { "id": "ROAD", "color": "#3FD07A", "width": 3 }
-  ],
-  "nodes": [
-    { "id": 1, "x": 0, "y": 64, "z": 0, "type": "POI", "placeKind": "PLACE", "name": "Spawn" },
-    { "id": 2, "x": 320, "y": 65, "z": 0, "type": "ENDPOINT", "placeKind": "PLACE" }
-  ],
-  "segments": [
-    {
-      "id": 1,
-      "roadClass": "HIGHWAY",
-      "y": 64,
-      "layer": 0,
-      "from": 1,
-      "to": 2,
-      "direction": "TWO_WAY",
-      "name": "East Ring Avenue",
-      "points": [[0, 0], [160, 24], [320, 0]]
-    }
-  ],
-  "places": [
-    {
-      "id": "1",
-      "name": "Spawn",
-      "x": 0,
-      "y": 64,
-      "z": 0,
-      "kind": "PLACE",
-      "source": "howtogo",
-      "tags": [],
-      "favorite": false,
-      "description": "",
-      "descriptionTruncated": false,
-      "address": {
-        "district": "Central",
-        "city": "Joe City",
-        "western": "Central, Joe City",
-        "eastern": "Joe City Central"
-      }
-    }
-  ],
-  "divisions": [
-    {
-      "id": 1,
-      "level": "CITY",
-      "levelId": "city",
-      "name": "Joe City",
-      "parentId": 0,
-      "color": "#10B981",
-      "bounds": { "minX": -16, "minZ": -16, "maxX": 31, "maxZ": 31 },
-      "area": 1024.0,
-      "chunks": [[-1, -1], [0, -1], [-1, 0], [0, 0]],
-      "points": []
-    }
-  ],
-  "stats": { "nodes": 2, "segments": 1, "places": 1, "divisions": 1, "lengthBlocks": 323.56, "layers": [0] }
-}</pre>
-        </div>
-      </div>
-
-      <div class="card" id="put-manifest">
-        <div class="endpoint-head">
-          <span class="method put">PUT</span>
-          <span class="path">{endpoint_url}/v1/manifest.json</span>
-        </div>
-        <p>
-          Final atomic commit listing every available dimension, its terrain tile index (with SHA-256 hashes for cache busting),
-          and its road snapshot metadata.
-        </p>
-        <div class="code-wrap">
-          <div class="code-bar"><span>Example manifest.json</span><button class="copy-btn" type="button">Copy</button></div>
-          <pre>{
-  "protocolVersion": 1,
-  "exportedAtMs": 1764244800000,
-  "exportedAtIso": "2025-11-27T12:00:00Z",
-  "worldName": "MyServerWorld",
-  "tileSize": 512,
-  "blocksPerPixel": 1,
-  "dimensions": [
-    {
-      "id": "minecraft:overworld",
-      "slug": "minecraft_overworld",
-      "landscape": {
-        "tilePattern": "dimensions/minecraft_overworld/tiles/{rx}/{rz}.png",
-        "tileCount": 2,
-        "minRx": -1,
-        "maxRx": 0,
-        "minRz": 0,
-        "maxRz": 0,
-        "tiles": [
-          { "rx": -1, "rz": 0, "sha256": "9c3a...", "bytes": 41205 },
-          { "rx": 0, "rz": 0, "sha256": "4b81...", "bytes": 53910 }
-        ]
-      },
-      "roads": {
-        "path": "dimensions/minecraft_overworld/roads.json",
-        "sha256": "e81d...",
-        "bytes": 1842,
-        "nodes": 2,
-        "segments": 1,
-        "divisions": 1
-      }
-    }
-  ]
-}</pre>
-        </div>
       </div>
     </section>
 
-    <section id="public-read">
-      <h3>Public Read Endpoints (Cloudflare Worker → Website)</h3>
-      <p>
-        The Worker exposes the stored D1 objects read-only under <code>/map/*</code> with CORS enabled,
-        <code>ETag</code> validation (<code>304 Not Modified</code>), and appropriate cache headers:
-      </p>
-      <table>
-        <thead><tr><th>Method &amp; Path</th><th>Content-Type</th><th>Recommended Cache-Control</th></tr></thead>
-        <tbody>
-          <tr>
-            <td><span class="method get">GET</span> <code>/map/manifest.json</code></td>
-            <td><code>application/json; charset=utf-8</code></td>
-            <td><code>public, max-age=120</code></td>
-          </tr>
-          <tr>
-            <td><span class="method get">GET</span> <code>/map/dimensions/{dimSlug}/roads.json</code></td>
-            <td><code>application/json; charset=utf-8</code></td>
-            <td><code>public, max-age=120</code></td>
-          </tr>
-          <tr>
-            <td><span class="method get">GET</span> <code>/map/dimensions/{dimSlug}/tiles/{rx}/{rz}.png</code></td>
-            <td><code>image/png</code></td>
-            <td><code>public, max-age=7200</code> *(or longer when fetched with <code>?v=&lt;sha256&gt;</code>)*</td>
-          </tr>
-        </tbody>
-      </table>
+    <section id="regions">
+      <h3>Terrain API (<code>TFGT v3</code>)</h3>
+
+      <div class="card">
+        <div class="endpoint-head">
+          <span class="method get">GET</span>
+          <span class="path">/api/v1/regions?dim={dimension}</span>
+        </div>
+        <p>Returns <code>{ "dimensionId": string, "regions": [{ rx, rz, source: "forge", updatedAt: ISO8601 }] }</code> sorted by <code>(rx, rz)</code>, or <code>regions: []</code> if disabled/empty.</p>
+      </div>
+
+      <div class="card" id="tfgt-binary">
+        <div class="endpoint-head">
+          <span class="method bin">GET (BIN)</span>
+          <span class="path">/api/v1/regions/{dim}/{rx}/{rz}</span>
+        </div>
+        <p>
+          Returns gzipped <code>TFGT v3</code> binary (<code>200 OK</code>, <code>ETag: "tfgt-{rx}-{rz}-{sha16}"</code>,
+          <code>Cache-Control: public, max-age=1800</code>), <code>304</code> on <code>If-None-Match</code>, or <code>404</code>.
+        </p>
+        <table>
+          <thead><tr><th>Section</th><th>Byte Offset &amp; Size</th><th>Exact Values / Ranges</th></tr></thead>
+          <tbody>
+            <tr><td>Header (20B LE)</td><td><code>0..19</code></td><td><code>"TFGT"</code> (4B), version <code>3</code> (1B), flags <code>1</code> (1B), res <code>512</code> (2B u16), <code>rx</code> (4B i32), <code>rz</code> (4B i32), <code>generatedAtSec</code> (4B u32).</td></tr>
+            <tr><td>Plane 1: <code>cover</code></td><td><code>0 .. 262,143</code></td><td><code>uint8</code> enum <code>0..19</code>: <code>0=VOID, 1=DEEP_WATER, 2=WATER, 3=RIVER, 4=BEACH_SAND, 5=DESERT, 6=BADLANDS, 7=PLAINS, 8=SAVANNA, 9=FOREST, 10=TAIGA, 11=JUNGLE, 12=SWAMP, 13=MOUNTAIN_ROCK, 14=SNOW_PEAK, 15=URBAN_BUILT, 16=FARMLAND_CROPS, 17=DIRT_SOIL, 18=LAVA_MAGMA, 19=ICE_FROZEN</code>.</td></tr>
+            <tr><td>Planes 2–3: Height</td><td><code>262,144 .. 786,431</code></td><td><code>heightLo</code> &amp; <code>heightHi</code> storing <code>clampY(y, -64, 320) + 64</code>. Decode via <code>(lo | (hi &lt;&lt; 8)) - 64</code> → <code>[-64..320]</code>.</td></tr>
+            <tr><td>Plane 4: <code>waterDepth</code></td><td><code>786,432 .. 1,048,575</code></td><td><code>0..255</code> fluid depth blocks (<code>0</code> on dry land &amp; <code>VOID</code>; scatter skipped).</td></tr>
+            <tr><td>Plane 5: <code>mapColor</code></td><td><code>1,048,576 .. 1,310,719</code></td><td>Vanilla/Forge <code>MapColor.id</code> <code>0..61</code> (Water=<code>12</code>, Lava=<code>4</code>, <code>VOID</code>=<code>0</code>).</td></tr>
+            <tr><td>Plane 6: <code>floorMapColor</code></td><td><code>1,310,720 .. 1,572,863</code></td><td>Seabed solid <code>MapColor.id</code> <code>0..61</code> under water (<code>0</code> on dry land/<code>VOID</code>).</td></tr>
+          </tbody>
+        </table>
+      </div>
     </section>
 
-    <section id="d1-worker">
-      <h3>Cloudflare Worker + D1 Implementation</h3>
+    <section id="roadmap">
+      <h3>Roadmap API (<code>RoadMapSnapshot v3</code>)</h3>
 
+      <div class="card">
+        <div class="endpoint-head">
+          <span class="method get">GET</span>
+          <span class="path">/api/v1/roadmap?dim={dim}&amp;includeDivisions={true|false}</span>
+        </div>
+        <p>
+          Aliases: <code>/api/v1/roadmap/{dim}</code>, <code>/api/v1/roads</code>, <code>/api/v1/roads/{dim}</code>.
+          Headers: <code>ETag: "roadmap-{sha16}"</code>, <code>X-HowToGo-Content-Hash: {sha64}</code>, <code>Cache-Control: public, max-age=120</code>.
+        </p>
+        <table>
+          <thead><tr><th>Object / Key</th><th>Exact Fields &amp; Enum / Nullability Rules</th></tr></thead>
+          <tbody>
+            <tr><td>Root</td><td><code>version: 3</code>, <code>generatedAt: int64</code>, <code>world: string</code>, <code>dimension: string</code>, <code>empty: boolean</code>, <code>theme: "dark"|"light"</code>, <code>bounds: {minX,minZ,maxX,maxZ}</code>, <code>classes[]</code>, <code>nodes[]</code>, <code>segments[]</code>, <code>places[]</code>, <code>divisions[]</code>, <code>stats</code>.</td></tr>
+            <tr><td><code>classes[]</code> (7 built-in)</td><td><code>HIGHWAY</code> (<code>#3FA9F5</code>, <code>7.0</code>), <code>ROAD</code> (<code>#3FD07A</code>, <code>5.0</code>), <code>PATH</code> (<code>#C8A24A</code>, <code>3.0</code>), <code>RAIL</code> (<code>#FFA028</code>, <code>4.0</code>), <code>WATER</code> (<code>#2F6FE0</code>, <code>6.0</code>), <code>ICE</code> (<code>#9FE4FF</code>, <code>5.0</code>), <code>AIR</code> (<code>#A78BFA</code>, <code>5.0</code>).</td></tr>
+            <tr><td><code>nodes[]</code></td><td><code>{ id, x, y, z, type: "JUNCTION"|"ENDPOINT"|"POI", placeKind: "PLACE"|"RESOURCE"|"SHOP"|"STATION"|"AIRPORT", name? }</code>. <code>name</code> omitted when null/blank.</td></tr>
+            <tr><td><code>segments[]</code></td><td><code>{ id, roadClass, y, layer, from, to (-1 if none), direction: "TWO_WAY"|"FORWARD"|"BACKWARD", name?, source?, points: [x,z][], curve?: [x,z][] }</code>. <code>name</code>, <code>source</code>, and <code>curve</code> omitted when absent/empty.</td></tr>
+            <tr><td><code>places[]</code> (sorted <code>name, id</code>)</td><td><code>{ id (string), name, x, y, z, kind (PlaceKind), source: "howtogo", tags: [], favorite: false, description: "", descriptionTruncated: false, address? }</code>. <code>address</code> (and any empty subfield among <code>streetNumber</code>, <code>street</code>, <code>district</code>, <code>city</code>, <code>province</code>, <code>region</code>, <code>western</code>, <code>eastern</code>) omitted when empty.</td></tr>
+            <tr><td><code>divisions[]</code> (sorted <code>id</code>)</td><td><code>{ id, level, levelId, name, parentId (0=root), color (#RRGGBB), bounds, area, chunks: [cx,cz][], points: [x,z][] }</code>. Empty <code>[]</code> when <code>includeDivisions=false</code> or <code>export_divisions=false</code>.</td></tr>
+            <tr><td><code>stats</code></td><td><code>{ nodes: int, segments: int, places: int, divisions: int, lengthBlocks: double, layers: int[] (ascending) }</code>.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="admin-map">
+      <h3>Administration Map API (<code>admin-map v1</code>)</h3>
+
+      <div class="card">
+        <div class="endpoint-head">
+          <span class="method get">GET</span>
+          <span class="path">/api/v1/admin-map?dim={dim}</span>
+        </div>
+        <p>
+          Aliases: <code>/api/v1/admin-map/{dim}</code>, <code>/api/v1/divisions</code>, <code>/api/v1/divisions/{dim}</code>.
+          Headers: <code>ETag: "adminmap-{sha16}"</code>, <code>X-HowToGo-Content-Hash: {sha64}</code>, <code>Cache-Control: public, max-age=120</code>.
+        </p>
+        <table>
+          <thead><tr><th>Object / Key</th><th>Exact Fields, Ranges &amp; Rules</th></tr></thead>
+          <tbody>
+            <tr><td>Root</td><td><code>version: 1</code>, <code>generatedAt: int64</code>, <code>world: string</code>, <code>dimension: string</code>, <code>empty: boolean</code>, <code>bounds: {minX,minZ,maxX,maxZ}</code>, <code>levels[]</code>, <code>divisions[]</code>, <code>places[]</code>, <code>stats</code>.</td></tr>
+            <tr><td><code>levels[]</code> (always 4)</td><td><code>REGION/region/0</code>, <code>PROVINCE/province/1</code>, <code>CITY/city/2</code>, <code>DISTRICT/district/3</code>, each with <code>count (&gt;= 0)</code>.</td></tr>
+            <tr><td><code>divisions[]</code> (sorted <code>levelRank, id</code>)</td><td><code>{ id, level, levelId, levelRank (0..3), name, parentId (0=root), ancestors: int[] (root→parent), childIds: int[], fullPath ("A > B > C"), color (#RRGGBB from 12-color PALETTE[id%12]), geometryType ("chunks"|"polygon"|"empty"), bounds, center: {x,z}, area, chunkCount, chunks: [cx,cz][], points: [x,z][] }</code>.</td></tr>
+            <tr><td>12-Color Palette (<code>id % 12</code>)</td><td><code>0:#3B82F6</code>, <code>1:#10B981</code>, <code>2:#F59E0B</code>, <code>3:#EF4444</code>, <code>4:#8B5CF6</code>, <code>5:#06B6D4</code>, <code>6:#EC4899</code>, <code>7:#84CC16</code>, <code>8:#F97316</code>, <code>9:#14B8A6</code>, <code>10:#6366F1</code>, <code>11:#EAB308</code>.</td></tr>
+            <tr><td><code>places[]</code> (clipped to <code>bounds</code>)</td><td><code>{ id, name, x, y, z, kind (PlaceKind), divisionId (0 if outside), divisionIds: int[] (root→deepest, [] if outside), address? }</code>.</td></tr>
+            <tr><td><code>stats</code></td><td><code>{ totalDivisions, byLevel: { region, province, city, district }, totalChunks, places }</code>.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="ts-types">
+      <h3>TypeScript Interfaces</h3>
+      <div class="code-wrap">
+        <div class="code-bar"><span>howtogo-api.d.ts</span><button class="copy-btn" type="button">Copy</button></div>
+        <pre>export type DivisionLevel = "REGION" | "PROVINCE" | "CITY" | "DISTRICT";
+export type DivisionLevelId = "region" | "province" | "city" | "district";
+export type RoadClassId = "HIGHWAY" | "ROAD" | "PATH" | "RAIL" | "WATER" | "ICE" | "AIR";
+export type RoadNodeType = "JUNCTION" | "ENDPOINT" | "POI";
+export type PlaceKindId = "PLACE" | "RESOURCE" | "SHOP" | "STATION" | "AIRPORT";
+export type RoadDirectionId = "TWO_WAY" | "FORWARD" | "BACKWARD";
+
+export interface RoadmapResponse {
+  version: 3;
+  generatedAt: number;
+  world: string;
+  dimension: string;
+  empty: boolean;
+  theme: "dark" | "light";
+  bounds: { minX: number; minZ: number; maxX: number; maxZ: number };
+  classes: Array&lt;{ id: RoadClassId; color: string; width: number }&gt;;
+  nodes: Array&lt;{ id: number; x: number; y: number; z: number; type: RoadNodeType; placeKind: PlaceKindId; name?: string }&gt;;
+  segments: Array&lt;{
+    id: number; roadClass: RoadClassId; y: number; layer: number; from: number; to: number;
+    direction: RoadDirectionId; name?: string; source?: string;
+    points: [number, number][]; curve?: [number, number][];
+  }&gt;;
+  places: Array&lt;{
+    id: string; name: string; x: number; y: number; z: number; kind: PlaceKindId;
+    source: string; tags: string[]; favorite: boolean; description: string;
+    descriptionTruncated: boolean; address?: Record&lt;string, string&gt;;
+  }&gt;;
+  divisions: Array&lt;{
+    id: number; level: DivisionLevel; levelId: DivisionLevelId; name: string; parentId: number;
+    color: string; bounds: { minX: number; minZ: number; maxX: number; maxZ: number };
+    area: number; chunks: [number, number][]; points: [number, number][];
+  }&gt;;
+  stats: { nodes: number; segments: number; places: number; divisions: number; lengthBlocks: number; layers: number[] };
+}
+
+export interface AdminMapResponse {
+  version: 1;
+  generatedAt: number;
+  world: string;
+  dimension: string;
+  empty: boolean;
+  bounds: { minX: number; minZ: number; maxX: number; maxZ: number };
+  levels: Array&lt;{ id: DivisionLevel; levelId: DivisionLevelId; rank: 0 | 1 | 2 | 3; count: number }&gt;;
+  divisions: Array&lt;{
+    id: number; level: DivisionLevel; levelId: DivisionLevelId; levelRank: 0 | 1 | 2 | 3;
+    name: string; parentId: number; ancestors: number[]; childIds: number[]; fullPath: string;
+    color: string; geometryType: "chunks" | "polygon" | "empty";
+    bounds: { minX: number; minZ: number; maxX: number; maxZ: number };
+    center: { x: number; z: number }; area: number; chunkCount: number;
+    chunks: [number, number][]; points: [number, number][];
+  }&gt;;
+  places: Array&lt;{
+    id: string; name: string; x: number; y: number; z: number; kind: PlaceKindId;
+    divisionId: number; divisionIds: number[]; address?: Record&lt;string, string&gt;;
+  }&gt;;
+  stats: {
+    totalDivisions: number;
+    byLevel: { region: number; province: number; city: number; district: number };
+    totalChunks: number; places: number;
+  };
+}</pre>
+      </div>
+    </section>
+
+    <section id="cf-worker">
+      <h3>Cloudflare Worker Proxy</h3>
       <div class="warn">
-        <strong>Why Cloudflare D1 fits well here:</strong> D1's free tier provides <code>100,000</code> row writes/day and
-        <code>5,000,000</code> row reads/day, so full-world initial tile uploads work without hitting daily KV write caps.
-        Each <code>512×512</code> PNG tile is typically <code>15–120 KB</code> (D1 max row/BLOB size is <code>2 MB</code>).
-        Because the server exporter caches <code>.mca</code> timestamps and SHA-256 hashes, subsequent 2-hour syncs only
-        <code>PUT</code> changed regions and <code>manifest.json</code>.
+        Cloudflare Workers' <code>fetch()</code> strips ports other than <code>80</code>/<code>443</code> in production.
+        Front the helper via HTTPS/Cloudflare Tunnel on <code>:443</code>, or connect to <code>:8788</code> via <code>cloudflare:sockets</code>.
       </div>
-
-      <h4>1. Create D1 schema, database &amp; <code>wrangler.toml</code></h4>
       <div class="code-wrap">
-        <div class="code-bar"><span>schema.sql</span><button class="copy-btn" type="button">Copy</button></div>
-        <pre>CREATE TABLE IF NOT EXISTS howtogo_objects (
-  key TEXT PRIMARY KEY,
-  content_type TEXT NOT NULL,
-  sha256 TEXT NOT NULL DEFAULT '',
-  body BLOB NOT NULL,
-  bytes INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
-);</pre>
-      </div>
-
-      <div class="code-wrap">
-        <div class="code-bar"><span>Shell commands</span><button class="copy-btn" type="button">Copy</button></div>
-        <pre>npx wrangler d1 create howtogo-map
-# Put the returned database_id into wrangler.toml, then apply schema.sql:
-npx wrangler d1 execute howtogo-map --remote --file=schema.sql
-npx wrangler secret put HOWTOGO_TOKEN</pre>
-      </div>
-
-      <div class="code-wrap">
-        <div class="code-bar"><span>wrangler.toml</span><button class="copy-btn" type="button">Copy</button></div>
-        <pre>name = "howtogo-map-sync"
-main = "worker.js"
-compatibility_date = "2025-01-01"
-
-[[d1_databases]]
-binding = "HOWTOGO_DB"
-database_name = "howtogo-map"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"</pre>
-      </div>
-
-      <h4>2. Worker script (<code>worker.js</code>)</h4>
-      <div class="code-wrap">
-        <div class="code-bar"><span>worker.js</span><button class="copy-btn" type="button">Copy</button></div>
-        <pre>const INGEST_PREFIX = "/api/howtogo/v1/";
-const PUBLIC_PREFIX = "/map/";
-const MAX_D1_ROW_BYTES = 1_900_000;
-
-// Matches manifest.json, dimensions/&lt;slug&gt;/roads.json, dimensions/&lt;slug&gt;/tiles/&lt;rx&gt;/&lt;rz&gt;.png
-const VALID_KEY_RE =
-  /^(manifest\.json|dimensions\/[A-Za-z0-9._-]+\/(roads\.json|tiles\/-?\d+\/-?\d+\.png))$/;
+        <div class="code-bar"><span>worker.ts</span><button class="copy-btn" type="button">Copy</button></div>
+        <pre>const ALLOWED = [
+  /^\/health$/,
+  /^\/api\/v1\/dimensions$/,
+  /^\/api\/v1\/regions$/,
+  /^\/api\/v1\/regions\/[a-zA-Z0-9_.:-]+\/-?\d+\/-?\d+$/,
+  /^\/api\/v1\/(?:roadmap|roads)(?:\/[a-zA-Z0-9_.:-]+)?$/,
+  /^\/api\/v1\/(?:admin-map|divisions)(?:\/[a-zA-Z0-9_.:-]+)?$/,
+];
 
 export default {
   async fetch(request, env) {
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors() });
+    if (request.method !== "GET" &amp;&amp; request.method !== "HEAD") return new Response("Method Not Allowed", { status: 405 });
     const url = new URL(request.url);
+    if (!ALLOWED.some((re) => re.test(url.pathname))) return new Response("Not Found", { status: 404 });
 
-    if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: corsHeaders() });
-    }
+    const headers = new Headers();
+    if (env.MC_HELPER_TOKEN) headers.set("Authorization", `Bearer ${env.MC_HELPER_TOKEN}`);
+    const inm = request.headers.get("If-None-Match");
+    if (inm) headers.set("If-None-Match", inm);
 
-    // 1) Ingest endpoint for the Minecraft Forge server (PUT only)
-    if (url.pathname.startsWith(INGEST_PREFIX)) {
-      if (request.method !== "PUT") {
-        return json({ error: "Method Not Allowed" }, 405);
-      }
-      if (!authorized(request.headers.get("Authorization"), env.HOWTOGO_TOKEN)) {
-        return json({ error: "Unauthorized" }, 401);
-      }
-
-      const key = url.pathname.slice(INGEST_PREFIX.length);
-      if (!VALID_KEY_RE.test(key)) {
-        return json({ error: "Invalid key" }, 400);
-      }
-
-      const body = await request.arrayBuffer();
-      if (body.byteLength &gt; MAX_D1_ROW_BYTES) {
-        return json({ error: "Payload Too Large for D1 (max ~2 MB per row)" }, 413);
-      }
-      const contentType =
-        request.headers.get("Content-Type") ||
-        (key.endsWith(".png") ? "image/png" : "application/json; charset=utf-8");
-      const sha256 = request.headers.get("X-HowToGo-Sha256") || "";
-
-      await env.HOWTOGO_DB.prepare(
-        `INSERT INTO howtogo_objects (key, content_type, sha256, body, bytes, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(key) DO UPDATE SET
-           content_type = excluded.content_type,
-           sha256 = excluded.sha256,
-           body = excluded.body,
-           bytes = excluded.bytes,
-           updated_at = excluded.updated_at`
-      )
-        .bind(key, contentType, sha256, new Uint8Array(body), body.byteLength, Date.now())
-        .run();
-
-      return json({ ok: true, key, sha256, bytes: body.byteLength }, 200);
-    }
-
-    // 2) Public read endpoint for your website frontend (GET / HEAD)
-    if (url.pathname.startsWith(PUBLIC_PREFIX)) {
-      if (request.method !== "GET" &amp;&amp; request.method !== "HEAD") {
-        return json({ error: "Method Not Allowed" }, 405);
-      }
-
-      const key = url.pathname.slice(PUBLIC_PREFIX.length) || "manifest.json";
-      if (!VALID_KEY_RE.test(key)) {
-        return new Response("Not Found", { status: 404, headers: corsHeaders() });
-      }
-
-      const isHead = request.method === "HEAD";
-      const sql = isHead
-        ? "SELECT content_type, sha256 FROM howtogo_objects WHERE key = ?"
-        : "SELECT content_type, sha256, body FROM howtogo_objects WHERE key = ?";
-      const row = await env.HOWTOGO_DB.prepare(sql).bind(key).first();
-      if (!row) {
-        return new Response("Not Found", { status: 404, headers: corsHeaders() });
-      }
-
-      const contentType =
-        row.content_type ||
-        (key.endsWith(".png") ? "image/png" : "application/json; charset=utf-8");
-      const cacheControl = key.endsWith(".png")
-        ? (url.searchParams.has("v") ? "public, max-age=86400, immutable" : "public, max-age=7200")
-        : "public, max-age=120";
-
-      const headers = new Headers(corsHeaders());
-      headers.set("Content-Type", contentType);
-      headers.set("Cache-Control", cacheControl);
-
-      if (row.sha256) {
-        const etag = `"${row.sha256}"`;
-        headers.set("ETag", etag);
-        if (request.headers.get("If-None-Match") === etag) {
-          return new Response(null, { status: 304, headers });
-        }
-      }
-
-      const payload = isHead
-        ? null
-        : row.body instanceof Uint8Array
-          ? row.body
-          : new Uint8Array(row.body);
-
-      return new Response(payload, {
-        status: 200,
-        headers,
-      });
-    }
-
-    return new Response("Not Found", { status: 404 });
+    const upstream = await fetch(`${env.MC_HELPER_ORIGIN.replace(/\/+$/, "")}${url.pathname}${url.search}`, {
+      method: request.method, headers,
+    });
+    const outHeaders = new Headers(upstream.headers);
+    for (const [k, v] of Object.entries(cors())) outHeaders.set(k, v);
+    return new Response(request.method === "HEAD" ? null : upstream.body, {
+      status: upstream.status, headers: outHeaders,
+    });
   },
 };
 
-function authorized(headerValue, expectedToken) {
-  if (!expectedToken || !headerValue || !headerValue.startsWith("Bearer ")) {
-    return false;
-  }
-  const actual = headerValue.slice("Bearer ".length);
-  if (actual.length !== expectedToken.length) return false;
-  let diff = 0;
-  for (let i = 0; i < actual.length; i++) {
-    diff |= actual.charCodeAt(i) ^ expectedToken.charCodeAt(i);
-  }
-  return diff === 0;
-}
-
-function corsHeaders() {
+function cors() {
   return {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, If-None-Match",
+    "Access-Control-Allow-Headers": "If-None-Match",
+    "Access-Control-Expose-Headers": "ETag, X-HowToGo-Content-Hash",
   };
-}
-
-function json(data, status) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: { "Content-Type": "application/json; charset=utf-8", ...corsHeaders() },
-  });
-}</pre>
-      </div>
-    </section>
-
-    <section id="frontend">
-      <h3>Frontend Integration &amp; Coordinate Math</h3>
-      <p>
-        Tiles align directly with Minecraft world coordinates (<code>+X</code> east, <code>+Z</code> south):
-      </p>
-      <table>
-        <thead><tr><th>Conversion</th><th>Formula</th></tr></thead>
-        <tbody>
-          <tr><td>World block <code>(x, z)</code> → Region tile</td><td><code>rx = Math.floor(x / 512)</code>, <code>rz = Math.floor(z / 512)</code></td></tr>
-          <tr><td>Tile <code>(rx, rz)</code> top-left block</td><td><code>wx = rx * 512</code>, <code>wz = rz * 512</code></td></tr>
-          <tr><td>Pixel <code>(px, pz)</code> inside tile (<code>0..511</code>)</td><td><code>wx = rx * 512 + px</code>, <code>wz = rz * 512 + pz</code></td></tr>
-        </tbody>
-      </table>
-
-      <div class="code-wrap">
-        <div class="code-bar"><span>map-client.js (HTML5 Canvas overlay)</span><button class="copy-btn" type="button">Copy</button></div>
-        <pre>const MAP_BASE = "https://map.example.com/map";
-
-export async function loadDimension(dimSlug = "minecraft_overworld") {
-  const manifest = await fetch(`${MAP_BASE}/manifest.json`).then((r) => r.json());
-  const dim = manifest.dimensions.find((d) => d.slug === dimSlug);
-  const roads = dim?.roads
-    ? await fetch(`${MAP_BASE}/${dim.roads.path}?v=${dim.roads.sha256.slice(0, 8)}`).then((r) => r.json())
-    : null;
-  return { manifest, dim, roads };
-}
-
-export function renderMap(ctx, view, tileCache, dim, roads, onTileLoaded) {
-  const toX = (wx) => view.width / 2 + (wx - view.centerX) * view.pixelsPerBlock;
-  const toY = (wz) => view.height / 2 + (wz - view.centerZ) * view.pixelsPerBlock;
-
-  ctx.clearRect(0, 0, view.width, view.height);
-
-  // 1) Draw visible 512x512 landscape PNG tiles
-  ctx.imageSmoothingEnabled = view.pixelsPerBlock < 1;
-  for (const tile of dim?.landscape?.tiles || []) {
-    const sx = toX(tile.rx * 512);
-    const sy = toY(tile.rz * 512);
-    const sw = 512 * view.pixelsPerBlock;
-    if (sx + sw < 0 || sy + sw < 0 || sx > view.width || sy > view.height) continue;
-
-    const url = `${MAP_BASE}/dimensions/${dim.slug}/tiles/${tile.rx}/${tile.rz}.png?v=${tile.sha256.slice(0, 8)}`;
-    let img = tileCache.get(url);
-    if (!img) {
-      img = new Image();
-      img.crossOrigin = "anonymous";
-      img.onload = onTileLoaded;
-      img.src = url;
-      tileCache.set(url, img);
-    }
-    if (img.complete && img.naturalWidth > 0) {
-      ctx.drawImage(img, sx, sy, sw, sw);
-    }
-  }
-
-  // 2) Draw administrative division chunks/polygons under roads
-  if (!roads) return;
-  for (const div of roads.divisions || []) {
-    ctx.fillStyle = `${div.color}38`;
-    for (const [cx, cz] of div.chunks || []) {
-      const sx = toX(cx * 16);
-      const sy = toY(cz * 16);
-      const sz = 16 * view.pixelsPerBlock;
-      if (sx + sz < 0 || sy + sz < 0 || sx > view.width || sy > view.height) continue;
-      ctx.fillRect(sx, sy, sz, sz);
-    }
-    if ((div.chunks || []).length === 0 && (div.points || []).length >= 3) {
-      ctx.beginPath();
-      ctx.moveTo(toX(div.points[0][0]), toY(div.points[0][1]));
-      for (let i = 1; i < div.points.length; i++) {
-        ctx.lineTo(toX(div.points[i][0]), toY(div.points[i][1]));
-      }
-      ctx.closePath();
-      ctx.fill();
-    }
-  }
-
-  // 3) Draw HowToGo road segments
-  const colorMap = Object.fromEntries(roads.classes.map((c) => [c.id, c.color]));
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
-  for (const seg of roads.segments) {
-    const pts = seg.curve && seg.curve.length >= 2 ? seg.curve : seg.points;
-    if (!pts || pts.length < 2) continue;
-    ctx.strokeStyle = colorMap[seg.roadClass] || "#3FD07A";
-    ctx.lineWidth = Math.max(2, view.pixelsPerBlock * 3);
-    ctx.beginPath();
-    ctx.moveTo(toX(pts[0][0]), toY(pts[0][1]));
-    for (let i = 1; i < pts.length; i++) {
-      ctx.lineTo(toX(pts[i][0]), toY(pts[i][1]));
-    }
-    ctx.stroke();
-  }
-
-  // 3) Draw POI markers
-  for (const place of roads.places || []) {
-    const px = toX(place.x);
-    const py = toY(place.z);
-    ctx.fillStyle = "#FFE7A8";
-    ctx.beginPath();
-    ctx.arc(px, py, 4.5, 0, Math.PI * 2);
-    ctx.fill();
-    if (place.name) {
-      ctx.font = "12px sans-serif";
-      ctx.fillText(place.name, px + 7, py + 4);
-    }
-  }
 }</pre>
       </div>
     </section>
@@ -964,11 +468,13 @@ export function renderMap(ctx, view, tileCache, dim, roads, onTileLoaded) {
         <div class="code-bar"><span>config/howtogo-common.toml</span><button class="copy-btn" type="button">Copy</button></div>
         <pre>[web_export]
   enabled = true
-  endpoint_url = "https://map.example.com/api/howtogo"
-  allow_insecure_http = false
+  bind_address = "0.0.0.0"
+  port = 8788
   auth_token = "YOUR_SECRET_TOKEN"
-  interval_minutes = 120
-  startup_delay_seconds = 60
+  cache_ttl_seconds = 7200
+  snapshot_interval_seconds = 7200
+  snapshot_dimensions = ["overworld"]
+  include_live_loaded_chunks = true
   dimensions = []
   export_landscape = true
   export_roads = true
@@ -981,11 +487,12 @@ export function renderMap(ctx, view, tileCache, dim, roads, onTileLoaded) {
   bounds_max_z = 2048
   only_regions_near_roads = false
   road_tile_padding_regions = 1
-  request_timeout_seconds = 30
   command_permission_level = 2</pre>
       </div>
       <p>
-        Server commands: <code>/htgexport status</code> · <code>/htgexport now</code> (incremental) · <code>/htgexport full</code> (re-upload all).
+        Env overrides: <code>TFG_HELPER_ENABLED</code> · <code>TFG_HELPER_BIND</code> · <code>TFG_HELPER_PORT</code> ·
+        <code>TFG_HELPER_TOKEN</code> · <code>TFG_HELPER_SNAPSHOT_INTERVAL_SECONDS</code>.<br>
+        OP Commands: <code>/htgexport [status|refresh|now|full|start|stop]</code> · <code>/tfghelper [status|refresh]</code>.
       </p>
     </section>
   </main>

@@ -1,7 +1,7 @@
 package bili.dongsz.howtogo.road;
 
-import bili.dongsz.howtogo.export.RegionLandscapeRenderer;
-import bili.dongsz.howtogo.export.WebExportManager;
+import bili.dongsz.howtogo.export.ExportBounds;
+import bili.dongsz.howtogo.export.MapExportPayloadBuilder;
 import bili.dongsz.howtogo.place.AdminDivision;
 import bili.dongsz.howtogo.place.AdminDivisionEditor;
 import bili.dongsz.howtogo.place.PlaceAddressRecord;
@@ -139,8 +139,8 @@ class RoadStorageAndSnapshotTest {
         assertTrue(json.contains("\"address\":{\"streetNumber\":\"12\""));
         assertTrue(json.contains("\"city\":\"Joe City\""));
 
-        RegionLandscapeRenderer.BlockBounds bounds = RegionLandscapeRenderer.BlockBounds.of(-16, 40, -16, 40);
-        RoadNetwork clipped = WebExportManager.filterNetworkByBounds(network, bounds);
+        ExportBounds bounds = ExportBounds.of(-16, 40, -16, 40);
+        RoadNetwork clipped = MapExportPayloadBuilder.filterNetworkByBounds(network, bounds);
         assertEquals(3, clipped.divisionCount());
         AdminDivision clippedCity = clipped.division(1);
         assertNotNull(clippedCity);

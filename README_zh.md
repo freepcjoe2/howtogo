@@ -20,7 +20,7 @@
 2. **新版 Xaero 模组兼容** — 直接基于 **Xaero's World Map `1.47.0`** 与 **Xaero's Minimap `26.4.2`** 构建与适配。
 3. **适配 TerraFirmaGreg-Modern（TFG）** — 支持 **Create + Create: Steam 'n' Rails** 轨道与车站（`#create:tracks`、`railways:track_*`、`railways:track_station`），网页地图导出支持 **TerraFirmaCraft** 各类水体（`tfc:fluid/salt_water`、`spring_water`、`river_water`），且默认导出所有已加载维度（`dimensions = []`，含 `beneath:the_beneath` 与 `ad_astra:*`）。
 4. **内置可选的服务端路网同步（`[sync]`）** — 提供纯服务端安全的 `howtogo:sync` 通道（配合 `IGNORE_ALL_VERSION`，原版或未装本模组的客户端/服务端均可正常联机互不干扰），客户端自动从 `config/howtogo/server/` 下载更新，并支持管理员通过 `/htg upload` 手动上传。
-5. **HTTPS 地形与路网定时导出（`[web_export]`，面向 Cloudflare D1）** — 后台只读扫描 `.mca` 区块文件（不占写锁），默认每 2 小时增量渲染一次 `512×512` 透明底 PNG 地形瓦片（`1 像素 = 1 方块`，支持下界基岩顶层下扫描与 TFC 水深渲染），打包 `RoadMapSnapshot` JSON 并通过 HTTPS 增量推送至 **Cloudflare D1**；支持坐标边界裁剪（`bounds_*`）与仅导出道路周边区域（`only_regions_near_roads`）。
+5. **内置拉取式 HTTP 地图导出 API（`[web_export]`，融合 `tfg-online/helper`）** — 直接在 Forge 服务端运行零依赖内嵌 HTTP 服务器（默认端口 `8788`，支持 Bearer 鉴权、`ETag`/`304`、CORS、2 小时 `<world>/tfgonline-cache` 预烘焙及在线区块实时叠加），统一提供 **`TFGT v3`** 压缩地形（`512×512`，支持 TFC 水深与下界岩顶层识别）、**Roadmap 路网与解析地址**（`RoadMapSnapshot` v3 JSON）以及 **行政区划地图（Administration Map v1）**，完全兼容 `Histar4522/tfg-online` Worker，并支持坐标范围裁剪（`bounds_*`）与仅导出道路周边区域（`only_regions_near_roads`）。
 6. **网格道路编辑与水路寻路增强** — 新增手动道路分组 `roadId`（`J` 合并 / `U` 拆分），解决网格城市十字路口误连或误拆问题；新增**直接删除单条路段**（`Delete` / `Shift + Delete` 无需删节点）；放开 **步行（Walk）** 模式直接沿水路（`WATER`）行船寻路（无需额外建立公交线路），并移除了整合包不适用的驾车（`Drive`）模式。
 
 ---
@@ -91,18 +91,18 @@
 
 ---
 
-## 网站 HTTPS 定时导出（Cloudflare D1）
+## 统一拉取式 HTTP 导出 API（`TFGT v3` 地形 + Roadmap 路网 + 行政区划地图）*（将在 v0.4.3 发布）*
 
-如需将**世界地形图**（`512×512` RGBA PNG 瓦片，`1 像素 = 1 方块`）与**Joe City How To Go 半矢量路网及行政区划**（`roads.json` 含 `divisions[]` 与解析后的地点地址 + `manifest.json`）展示在 **Cloudflare Pages / Workers + D1** 网站上：
+本分支已合并 `Histar4522/tfg-online/helper`，在 Forge 服务端内嵌统一的 HTTP 拉取服务器（通过 `config/howtogo-common.toml` `[web_export]` 或 `TFG_HELPER_*` 环境变量配置）：
 
-- 在 `config/howtogo-common.toml` 的 `[web_export]` 段配置 `enabled = true`、`endpoint_url`、`auth_token`、`interval_minutes = 120`、`export_divisions = true`（默认每 2 小时增量同步一次）。
-- **局部区域导出过滤**：
-  - `bounds_enabled = true` 配合 `bounds_min_x` / `bounds_max_x` / `bounds_min_z` / `bounds_max_z` — 仅导出指定方块矩形范围内的像素与路段/地标（边界外像素自动透明裁剪）。
-  - `only_regions_near_roads = true` 配合 `road_tile_padding_regions` — 仅导出有道路/地标经过（及其外扩指定区域数）的地形瓦片。
-  - `max_tile_radius_regions` — 限制以 `(0, 0)` 为中心的区域导出半径。
-- 可在服务端控制台或由 OP 使用 `/htgexport status`、`/htgexport now`（增量）、`/htgexport full`（全量）随时检查与触发导出。
-- **完整 HTTPS 协议说明、Cloudflare Worker（`worker.js` + `schema.sql` + `wrangler.toml`）D1 源码与前端 Canvas 渲染示例**：
-  - Markdown 文档（推荐在 GitHub 上直接阅读）：[docs/cloudflare-web-export.md](docs/cloudflare-web-export.md)
+- **`GET /health`**、**`GET /api/v1/dimensions`** — 健康检查、版本信息、能力开关与维度汇总统计。
+- **地形数据（`TFGT v3`）**：**`GET /api/v1/regions?dim=<dim>`**、**`GET /api/v1/regions/:dim/:rx/:rz`** — Gzip 压缩的 `512×512`（`1 像素 = 1 方块`）六平面地形二进制数据（`cover`、精确高度 Y、`waterDepth`、`MapColor`、水底基岩色 `floorMapColor`），支持已加载区块实时叠加与 `ETag`/`304`。
+- **路网数据（Roadmap）**：**`GET /api/v1/roadmap?dim=<dim>`** *（别名 `/api/v1/roads`）* — 完整的 `RoadMapSnapshot` v3 半矢量路网、分类配色、图节点与已解析门牌地址的兴趣点（POI）。
+- **行政区划地图（Administration Map）**：**`GET /api/v1/admin-map?dim=<dim>`** *（别名 `/api/v1/divisions`）* — `大区 > 省份 > 城市 > 区县` 四级行政区划层级、父子关系链、区块与多边形边界、`#RRGGBB` 配色及归属区划的 POI 列表。
+- **局部区域过滤**：支持 `bounds_enabled`（方块矩形裁剪）、`only_regions_near_roads`（仅路网附近区域）与 `max_tile_radius_regions`。
+- OP 可随时使用 `/htgexport [status|refresh|now|full|start|stop]` 或 `/tfghelper [status|refresh]` 查看状态、刷新快照缓存或热启停 HTTP 服务。
+- **完整接口规范、`TFGT v3` 二进制格式说明、Cloudflare Worker 拉取代理及 Canvas 渲染示例**：
+  - Markdown 文档（推荐在 GitHub 阅读）：[docs/cloudflare-web-export.md](docs/cloudflare-web-export.md)
   - 独立离线 HTML API 文档页：[docs/web-export-api.html](docs/web-export-api.html)
 
 ---
@@ -125,8 +125,9 @@
 | `/htg tts [on\|off\|test]` | 开关或测试文本转语音（TTS）导航播报 |
 | `/htg selftest` | 在当前世界运行内置自检 |
 
-### 服务端管理员指令（`/htgexport`）
-- `/htgexport [status|now|full]` — 查看网页地图导出状态，或立即触发一次增量/全量 HTTPS 导出。
+### 服务端管理员指令（`/htgexport`、`/tfghelper`）
+- `/htgexport [status|refresh|now|full|start|stop]` — 查看内嵌 HTTP 导出服务状态、刷新 `TFGT v3` / Roadmap / 行政区划快照缓存或启停服务。
+- `/tfghelper [status|refresh]` — 兼容 TFG Online Helper 的快捷指令别名。
 
 ---
 
@@ -135,9 +136,9 @@
 - **客户端配置**：`config/howtogo-client.toml`（道路颜色、HUD 模式/尺寸与缩放、界面地图大小缩放、标签样式、偏航容差、联动模组开关）
 - **通用 / 服务端配置**：`config/howtogo-common.toml`
   - `[sync]`：`enabled`、`poll_interval_seconds`、`upload_permission_level`、`max_network_bytes`
-  - `[web_export]`：`enabled`、`endpoint_url`、`allow_insecure_http`、`auth_token`、`interval_minutes`、`startup_delay_seconds`、`dimensions`、`export_landscape`、`export_roads`、`export_divisions`、`max_tile_radius_regions`、`bounds_enabled`、`bounds_min_x/max_x/min_z/max_z`、`only_regions_near_roads`、`road_tile_padding_regions`、`request_timeout_seconds`、`command_permission_level`
+  - `[web_export]`：`enabled`、`bind_address`、`port`、`auth_token`、`cache_ttl_seconds`、`snapshot_interval_seconds`、`snapshot_dimensions`、`include_live_loaded_chunks`、`dimensions`、`export_landscape`、`export_roads`、`export_divisions`、`max_tile_radius_regions`、`bounds_enabled`、`bounds_min_x/max_x/min_z/max_z`、`only_regions_near_roads`、`road_tile_padding_regions`、`command_permission_level` *（支持 `TFG_HELPER_*` 环境变量覆盖）*
 - **客户端本地路网数据**：`config/howtogo/<世界名>/<维度>.json`
-- **服务端路网与导出缓存**：`config/howtogo/server/`（含 `web_export_state.json`）
+- **服务端路网与导出缓存**：`config/howtogo/server/` 与 `<world>/tfgonline-cache/`
 
 ---
 

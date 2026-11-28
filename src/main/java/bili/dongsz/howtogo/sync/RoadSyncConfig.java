@@ -4,12 +4,13 @@ import net.minecraftforge.common.ForgeConfigSpec;
 import net.minecraftforge.fml.config.ModConfig;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Common/server configuration for server-to-client road network sync and HTTPS website export
- * (config/howtogo-common.toml). Kept separate from RoadConfig so dedicated servers never load
- * client-only classes.
+ * Common/server configuration for server-to-client road network sync and the embedded pull-based
+ * HTTP map export server (config/howtogo-common.toml, with optional TFG_HELPER_* env overrides).
+ * Kept separate from RoadConfig so dedicated servers never load client-only classes.
  */
 public final class RoadSyncConfig {
 
@@ -21,11 +22,13 @@ public final class RoadSyncConfig {
     private static final ForgeConfigSpec.IntValue MAX_NETWORK_BYTES;
 
     private static final ForgeConfigSpec.BooleanValue WEB_EXPORT_ENABLED;
-    private static final ForgeConfigSpec.ConfigValue<String> WEB_EXPORT_ENDPOINT_URL;
-    private static final ForgeConfigSpec.BooleanValue WEB_EXPORT_ALLOW_INSECURE_HTTP;
+    private static final ForgeConfigSpec.ConfigValue<String> WEB_EXPORT_BIND_ADDRESS;
+    private static final ForgeConfigSpec.IntValue WEB_EXPORT_PORT;
     private static final ForgeConfigSpec.ConfigValue<String> WEB_EXPORT_AUTH_TOKEN;
-    private static final ForgeConfigSpec.IntValue WEB_EXPORT_INTERVAL_MINUTES;
-    private static final ForgeConfigSpec.IntValue WEB_EXPORT_STARTUP_DELAY_SECONDS;
+    private static final ForgeConfigSpec.IntValue WEB_EXPORT_CACHE_TTL_SECONDS;
+    private static final ForgeConfigSpec.IntValue WEB_EXPORT_SNAPSHOT_INTERVAL_SECONDS;
+    private static final ForgeConfigSpec.ConfigValue<List<? extends String>> WEB_EXPORT_SNAPSHOT_DIMENSIONS;
+    private static final ForgeConfigSpec.BooleanValue WEB_EXPORT_INCLUDE_LIVE_LOADED_CHUNKS;
     private static final ForgeConfigSpec.ConfigValue<List<? extends String>> WEB_EXPORT_DIMENSIONS;
     private static final ForgeConfigSpec.BooleanValue WEB_EXPORT_LANDSCAPE;
     private static final ForgeConfigSpec.BooleanValue WEB_EXPORT_ROADS;
@@ -38,7 +41,6 @@ public final class RoadSyncConfig {
     private static final ForgeConfigSpec.IntValue WEB_EXPORT_BOUNDS_MAX_Z;
     private static final ForgeConfigSpec.BooleanValue WEB_EXPORT_ONLY_REGIONS_NEAR_ROADS;
     private static final ForgeConfigSpec.IntValue WEB_EXPORT_ROAD_TILE_PADDING_REGIONS;
-    private static final ForgeConfigSpec.IntValue WEB_EXPORT_REQUEST_TIMEOUT_SECONDS;
     private static final ForgeConfigSpec.IntValue WEB_EXPORT_COMMAND_PERMISSION_LEVEL;
 
     static {
@@ -65,57 +67,67 @@ public final class RoadSyncConfig {
 
         builder.pop();
 
-        builder.comment("Scheduled HTTPS push of landscape region PNG tiles and road networks to an external website (e.g., Cloudflare Worker + D1).")
+        builder.comment("Embedded HTTP pull-API server serving TFGT v3 terrain, semi-vector Roadmaps, and Administration Maps (for Cloudflare Workers & web frontends).")
                 .push("web_export");
 
         WEB_EXPORT_ENABLED = builder
-                .comment("Whether the server periodically exports landscape tiles and road networks over HTTPS.")
+                .comment("Whether to run the embedded HTTP map export server on startup (overridden by TFG_HELPER_ENABLED).")
                 .define("enabled", false);
 
-        WEB_EXPORT_ENDPOINT_URL = builder
-                .comment("Base HTTPS endpoint URL (for example: https://example.com/api/howtogo). Trailing slashes are trimmed.")
-                .define("endpoint_url", "");
+        WEB_EXPORT_BIND_ADDRESS = builder
+                .comment("Bind address for the embedded HTTP server (overridden by TFG_HELPER_BIND).")
+                .define("bind_address", "0.0.0.0");
 
-        WEB_EXPORT_ALLOW_INSECURE_HTTP = builder
-                .comment("Allow plain http:// endpoint URLs for local testing only. Keep false in production.")
-                .define("allow_insecure_http", false);
+        WEB_EXPORT_PORT = builder
+                .comment("HTTP port exposed for Cloudflare Workers / web clients (overridden by TFG_HELPER_PORT).")
+                .defineInRange("port", 8788, 1, 65535);
 
         WEB_EXPORT_AUTH_TOKEN = builder
-                .comment("Bearer token sent in the Authorization header (Authorization: Bearer <token>).")
+                .comment("Optional Bearer secret required in 'Authorization: Bearer <token>' (overridden by TFG_HELPER_TOKEN).")
                 .define("auth_token", "");
 
-        WEB_EXPORT_INTERVAL_MINUTES = builder
-                .comment("How often (in minutes) incremental exports run. Default 120 (every 2 hours).")
-                .defineInRange("interval_minutes", 120, 1, 10_080);
+        WEB_EXPORT_CACHE_TTL_SECONDS = builder
+                .comment("In-memory and disk snapshot cache TTL in seconds for TFGT v3 payloads (default 7200 = 2 hours).")
+                .defineInRange("cache_ttl_seconds", 7200, 30, 86400);
 
-        WEB_EXPORT_STARTUP_DELAY_SECONDS = builder
-                .comment("Delay after server start (in seconds) before the first scheduled export runs.")
-                .defineInRange("startup_delay_seconds", 60, 0, 3600);
+        WEB_EXPORT_SNAPSHOT_INTERVAL_SECONDS = builder
+                .comment("Interval in seconds between background TFGT v3 & JSON snapshot pre-bake passes (0 disables background passes; default 7200; overridden by TFG_HELPER_SNAPSHOT_INTERVAL_SECONDS).")
+                .defineInRange("snapshot_interval_seconds", 7200, 0, 86400);
+
+        WEB_EXPORT_SNAPSHOT_DIMENSIONS = builder
+                .comment("Dimensions pre-baked during each background snapshot pass (e.g. [\"overworld\"], or [\"*\"] for all permitted dimensions).")
+                .defineList("snapshot_dimensions",
+                        List.of("overworld"),
+                        element -> element instanceof String s && !s.isBlank());
+
+        WEB_EXPORT_INCLUDE_LIVE_LOADED_CHUNKS = builder
+                .comment("Overlay currently loaded in-memory server chunks on top of saved .mca region files when reading terrain.")
+                .define("include_live_loaded_chunks", true);
 
         WEB_EXPORT_DIMENSIONS = builder
-                .comment("Dimensions to export. Empty ([]) exports every loaded server dimension automatically (including TerraFirmaCraft/Beneath/Ad Astra).")
+                .comment("Permitted dimensions to expose over HTTP. Empty ([]) exposes every loaded server dimension automatically.")
                 .defineListAllowEmpty(List.of("dimensions"),
                         List::of,
                         element -> element instanceof String s && !s.isBlank());
 
         WEB_EXPORT_LANDSCAPE = builder
-                .comment("Whether to render and upload 512x512 landscape PNG tiles from world .mca region files.")
+                .comment("Whether to expose 512x512 TFGT v3 terrain endpoints (/api/v1/regions...).")
                 .define("export_landscape", true);
 
         WEB_EXPORT_ROADS = builder
-                .comment("Whether to upload RoadMapSnapshot JSON road networks from config/howtogo/server/.")
+                .comment("Whether to expose RoadMapSnapshot v3 JSON endpoints (/api/v1/roadmap, /api/v1/roads).")
                 .define("export_roads", true);
 
         WEB_EXPORT_DIVISIONS = builder
-                .comment("Whether to include administrative divisions (and resolved POI addresses) in exported roads.json.")
+                .comment("Whether to expose Administration Map endpoints (/api/v1/admin-map, /api/v1/divisions) and include divisions in roadmap responses.")
                 .define("export_divisions", true);
 
         WEB_EXPORT_MAX_TILE_RADIUS_REGIONS = builder
-                .comment("Maximum region radius |rx|, |rz| from origin to export (0 = unlimited).")
+                .comment("Maximum region radius |rx|, |rz| from origin to serve (0 = unlimited).")
                 .defineInRange("max_tile_radius_regions", 0, 0, 512);
 
         WEB_EXPORT_BOUNDS_ENABLED = builder
-                .comment("If true, only export landscape pixels, road segments, and POIs inside [bounds_min_x..bounds_max_x, bounds_min_z..bounds_max_z].")
+                .comment("If true, clip served TFGT pixels, roadmap segments/POIs, and administration divisions to [bounds_min_x..bounds_max_x, bounds_min_z..bounds_max_z].")
                 .define("bounds_enabled", false);
 
         WEB_EXPORT_BOUNDS_MIN_X = builder
@@ -135,19 +147,15 @@ public final class RoadSyncConfig {
                 .defineInRange("bounds_max_z", 2048, -30_000_000, 30_000_000);
 
         WEB_EXPORT_ONLY_REGIONS_NEAR_ROADS = builder
-                .comment("If true, only export landscape region tiles that contain (or lie within road_tile_padding_regions of) drawn HowToGo roads/POIs.")
+                .comment("If true, only expose terrain regions that contain (or lie within road_tile_padding_regions of) drawn HowToGo roads/POIs/divisions.")
                 .define("only_regions_near_roads", false);
 
         WEB_EXPORT_ROAD_TILE_PADDING_REGIONS = builder
-                .comment("Number of extra 512x512 region tiles around roads/POIs to include when only_regions_near_roads = true.")
+                .comment("Number of extra 512x512 regions around roads/POIs/divisions to expose when only_regions_near_roads = true.")
                 .defineInRange("road_tile_padding_regions", 1, 0, 16);
 
-        WEB_EXPORT_REQUEST_TIMEOUT_SECONDS = builder
-                .comment("HTTP request timeout in seconds for each tile/manifest upload.")
-                .defineInRange("request_timeout_seconds", 30, 5, 300);
-
         WEB_EXPORT_COMMAND_PERMISSION_LEVEL = builder
-                .comment("Minimum OP permission level required to run /htgexport.")
+                .comment("Minimum OP permission level required to run /htgexport and /tfghelper.")
                 .defineInRange("command_permission_level", 2, 0, 4);
 
         builder.pop();
@@ -162,103 +170,156 @@ public final class RoadSyncConfig {
     }
 
     public static boolean enabled() {
-        return SYNC_ENABLED.get();
+        return !SPEC.isLoaded() || SYNC_ENABLED.get();
     }
 
     public static int pollIntervalSeconds() {
-        return POLL_INTERVAL_SECONDS.get();
+        return SPEC.isLoaded() ? POLL_INTERVAL_SECONDS.get() : 5;
     }
 
     public static int uploadPermissionLevel() {
-        return UPLOAD_PERMISSION_LEVEL.get();
+        return SPEC.isLoaded() ? UPLOAD_PERMISSION_LEVEL.get() : 2;
     }
 
     public static int maxNetworkBytes() {
-        return MAX_NETWORK_BYTES.get();
+        return SPEC.isLoaded() ? MAX_NETWORK_BYTES.get() : 8 * 1024 * 1024;
     }
 
     public static boolean webExportEnabled() {
-        return WEB_EXPORT_ENABLED.get();
+        String envEnabled = System.getenv("TFG_HELPER_ENABLED");
+        if (envEnabled != null && !envEnabled.isBlank()) {
+            return Boolean.parseBoolean(envEnabled.trim());
+        }
+        String envPort = System.getenv("TFG_HELPER_PORT");
+        String envToken = System.getenv("TFG_HELPER_TOKEN");
+        if ((envPort != null && !envPort.isBlank()) || (envToken != null && !envToken.isBlank())) {
+            return true;
+        }
+        return SPEC.isLoaded() && WEB_EXPORT_ENABLED.get();
     }
 
-    public static String webExportEndpointUrl() {
-        String value = WEB_EXPORT_ENDPOINT_URL.get();
-        return value == null ? "" : value.trim();
+    public static String webExportBindAddress() {
+        String envBind = System.getenv("TFG_HELPER_BIND");
+        if (envBind != null && !envBind.isBlank()) {
+            return envBind.trim();
+        }
+        String value = SPEC.isLoaded() ? WEB_EXPORT_BIND_ADDRESS.get() : "0.0.0.0";
+        return value == null || value.isBlank() ? "0.0.0.0" : value.trim();
     }
 
-    public static boolean webExportAllowInsecureHttp() {
-        return WEB_EXPORT_ALLOW_INSECURE_HTTP.get();
+    public static int webExportPort() {
+        String envPort = System.getenv("TFG_HELPER_PORT");
+        if (envPort != null && !envPort.isBlank()) {
+            try {
+                int parsed = Integer.parseInt(envPort.trim());
+                if (parsed >= 1 && parsed <= 65535) {
+                    return parsed;
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return SPEC.isLoaded() ? WEB_EXPORT_PORT.get() : 8788;
     }
 
     public static String webExportAuthToken() {
-        String value = WEB_EXPORT_AUTH_TOKEN.get();
+        String envToken = System.getenv("TFG_HELPER_TOKEN");
+        if (envToken != null && !envToken.isBlank()) {
+            return envToken.trim();
+        }
+        String value = SPEC.isLoaded() ? WEB_EXPORT_AUTH_TOKEN.get() : "";
         return value == null ? "" : value.trim();
     }
 
-    public static int webExportIntervalMinutes() {
-        return WEB_EXPORT_INTERVAL_MINUTES.get();
+    public static int webExportCacheTtlSeconds() {
+        return SPEC.isLoaded() ? WEB_EXPORT_CACHE_TTL_SECONDS.get() : 7200;
     }
 
-    public static int webExportStartupDelaySeconds() {
-        return WEB_EXPORT_STARTUP_DELAY_SECONDS.get();
+    public static int webExportSnapshotIntervalSeconds() {
+        String envInterval = System.getenv("TFG_HELPER_SNAPSHOT_INTERVAL_SECONDS");
+        if (envInterval != null && !envInterval.isBlank()) {
+            try {
+                int parsed = Integer.parseInt(envInterval.trim());
+                if (parsed >= 0 && parsed <= 86400) {
+                    return parsed;
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return SPEC.isLoaded() ? WEB_EXPORT_SNAPSHOT_INTERVAL_SECONDS.get() : 7200;
+    }
+
+    public static List<String> webExportSnapshotDimensions() {
+        if (!SPEC.isLoaded()) {
+            return List.of("overworld");
+        }
+        List<? extends String> raw = WEB_EXPORT_SNAPSHOT_DIMENSIONS.get();
+        List<String> out = new ArrayList<>();
+        if (raw != null) {
+            for (String s : raw) {
+                if (s != null && !s.isBlank()) {
+                    out.add(s.trim());
+                }
+            }
+        }
+        return out.isEmpty() ? List.of("overworld") : out;
+    }
+
+    public static boolean webExportIncludeLiveLoadedChunks() {
+        return !SPEC.isLoaded() || WEB_EXPORT_INCLUDE_LIVE_LOADED_CHUNKS.get();
     }
 
     public static List<String> webExportDimensions() {
+        if (!SPEC.isLoaded()) {
+            return List.of();
+        }
         return List.copyOf(WEB_EXPORT_DIMENSIONS.get());
     }
 
     public static boolean webExportLandscape() {
-        return WEB_EXPORT_LANDSCAPE.get();
+        return !SPEC.isLoaded() || WEB_EXPORT_LANDSCAPE.get();
     }
 
     public static boolean webExportRoads() {
-        return WEB_EXPORT_ROADS.get();
+        return !SPEC.isLoaded() || WEB_EXPORT_ROADS.get();
     }
 
     public static boolean webExportDivisions() {
-        if (!SPEC.isLoaded()) {
-            return true;
-        }
-        return WEB_EXPORT_DIVISIONS.get();
+        return !SPEC.isLoaded() || WEB_EXPORT_DIVISIONS.get();
     }
 
     public static int webExportMaxTileRadiusRegions() {
-        return WEB_EXPORT_MAX_TILE_RADIUS_REGIONS.get();
+        return SPEC.isLoaded() ? WEB_EXPORT_MAX_TILE_RADIUS_REGIONS.get() : 0;
     }
 
     public static boolean webExportBoundsEnabled() {
-        return WEB_EXPORT_BOUNDS_ENABLED.get();
+        return SPEC.isLoaded() && WEB_EXPORT_BOUNDS_ENABLED.get();
     }
 
     public static int webExportBoundsMinX() {
-        return WEB_EXPORT_BOUNDS_MIN_X.get();
+        return SPEC.isLoaded() ? WEB_EXPORT_BOUNDS_MIN_X.get() : -2048;
     }
 
     public static int webExportBoundsMaxX() {
-        return WEB_EXPORT_BOUNDS_MAX_X.get();
+        return SPEC.isLoaded() ? WEB_EXPORT_BOUNDS_MAX_X.get() : 2048;
     }
 
     public static int webExportBoundsMinZ() {
-        return WEB_EXPORT_BOUNDS_MIN_Z.get();
+        return SPEC.isLoaded() ? WEB_EXPORT_BOUNDS_MIN_Z.get() : -2048;
     }
 
     public static int webExportBoundsMaxZ() {
-        return WEB_EXPORT_BOUNDS_MAX_Z.get();
+        return SPEC.isLoaded() ? WEB_EXPORT_BOUNDS_MAX_Z.get() : 2048;
     }
 
     public static boolean webExportOnlyRegionsNearRoads() {
-        return WEB_EXPORT_ONLY_REGIONS_NEAR_ROADS.get();
+        return SPEC.isLoaded() && WEB_EXPORT_ONLY_REGIONS_NEAR_ROADS.get();
     }
 
     public static int webExportRoadTilePaddingRegions() {
-        return WEB_EXPORT_ROAD_TILE_PADDING_REGIONS.get();
-    }
-
-    public static int webExportRequestTimeoutSeconds() {
-        return WEB_EXPORT_REQUEST_TIMEOUT_SECONDS.get();
+        return SPEC.isLoaded() ? WEB_EXPORT_ROAD_TILE_PADDING_REGIONS.get() : 1;
     }
 
     public static int webExportCommandPermissionLevel() {
-        return WEB_EXPORT_COMMAND_PERMISSION_LEVEL.get();
+        return SPEC.isLoaded() ? WEB_EXPORT_COMMAND_PERMISSION_LEVEL.get() : 2;
     }
 }
