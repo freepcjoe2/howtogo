@@ -13,6 +13,7 @@ import java.util.Map;
 public final class RoadEditor {
 
     private static final int MAX_UNDO = 64;
+    private static final double COLLINEAR_COS_THRESHOLD = Math.cos(Math.toRadians(20.0));
 
     private final RoadNetwork network;
     private final Deque<RoadNetwork> undoStack = new ArrayDeque<>();
@@ -366,16 +367,16 @@ public final class RoadEditor {
                 selectedNodeId = existing.id();
                 selectedSegmentId = RoadSegment.NO_SEGMENT;
                 selectedChain.clear();
-                chainNodeId = RoadSegment.NO_NODE;
+                abandonChain();
                 return new PoiPlacement(existing.id(), false);
             }
         }
         pushUndo();
+        abandonChain();
         RoadNode node = network.addNode(x, y, z, RoadNode.Type.POI, null);
         selectedNodeId = node.id();
         selectedSegmentId = RoadSegment.NO_SEGMENT;
         selectedChain.clear();
-        chainNodeId = RoadSegment.NO_NODE;
         return new PoiPlacement(node.id(), true);
     }
 
@@ -552,6 +553,15 @@ public final class RoadEditor {
      * @return the id of the node that is now the chain head
      */
     public int addChainPoint(int x, int y, int z, int reuseNodeId) {
+        RoadNode previousHead = chainNodeId != RoadSegment.NO_NODE ? network.node(chainNodeId) : null;
+        if ((reuseNodeId == RoadSegment.NO_NODE || network.node(reuseNodeId) == null)
+                && previousHead != null && previousHead.x() == x && previousHead.z() == z) {
+            selectedNodeId = previousHead.id();
+            selectedSegmentId = RoadSegment.NO_SEGMENT;
+            selectedChain.clear();
+            return previousHead.id();
+        }
+
         pushUndo();
 
         int nodeId = reuseNodeId;
@@ -563,13 +573,24 @@ public final class RoadEditor {
             RoadNode from = network.node(chainNodeId);
             RoadNode to = network.node(nodeId);
             if (from != null && to != null) {
-                RoadSegment segment = network.newSegment(activeClass, y, 2);
-                segment.setLayer(activeLayer);
-                segment.addVertex(from.x(), from.z());
-                segment.addVertex(to.x(), to.z());
-                segment.setFromNode(from.id());
-                segment.setToNode(to.id());
-                network.addSegment(segment);
+                if (from.x() == to.x() && from.z() == to.z()) {
+                    // Never emit a degenerate zero-length segment between coincident nodes.
+                    if (from.type() != RoadNode.Type.POI && !segmentDegrees().containsKey(from.id())) {
+                        network.removeNode(from.id());
+                    }
+                } else {
+                    String inheritedName = inferExtensionName(from, to, activeClass, activeLayer);
+                    RoadSegment segment = network.newSegment(activeClass, y, 2);
+                    segment.setLayer(activeLayer);
+                    segment.addVertex(from.x(), from.z());
+                    segment.addVertex(to.x(), to.z());
+                    segment.setFromNode(from.id());
+                    segment.setToNode(to.id());
+                    if (inheritedName != null) {
+                        segment.setName(inheritedName);
+                    }
+                    network.addSegment(segment);
+                }
             }
         }
 
@@ -581,6 +602,125 @@ public final class RoadEditor {
         selectedChain.clear();
         reclassifyNodes();
         return nodeId;
+    }
+
+    /**
+     * Infers a road name when extending an existing named road from a degree-1 endpoint (same class
+     * and layer) or straight through a junction (collinear continuation within 20 degrees).
+     */
+    private String inferExtensionName(RoadNode from, RoadNode to, RoadClass roadClass, int layer) {
+        double dx = to.x() - from.x();
+        double dz = to.z() - from.z();
+        double len = Math.hypot(dx, dz);
+        if (len < 1e-6) {
+            return null;
+        }
+        double ux = dx / len;
+        double uz = dz / len;
+
+        String fromName = candidateExtensionNameAt(from.id(), ux, uz, roadClass, layer);
+        String toName = candidateExtensionNameAt(to.id(), -ux, -uz, roadClass, layer);
+        if (fromName != null && toName != null) {
+            return normalizeNameKey(fromName).equals(normalizeNameKey(toName)) ? fromName : null;
+        }
+        return fromName != null ? fromName : toName;
+    }
+
+    private String candidateExtensionNameAt(
+            int nodeId,
+            double outX,
+            double outZ,
+            RoadClass roadClass,
+            int layer) {
+        java.util.List<RoadSegment> allIncident = new java.util.ArrayList<>();
+        for (RoadSegment seg : network.segments()) {
+            if (seg.fromNode() == nodeId || seg.toNode() == nodeId) {
+                allIncident.add(seg);
+            }
+        }
+        if (allIncident.isEmpty()) {
+            return null;
+        }
+        // Degree-1 pass-through continuation (e.g. extending a winding road from its free end).
+        if (allIncident.size() == 1) {
+            RoadSegment only = allIncident.get(0);
+            if (only.roadClass() == roadClass && only.layer() == layer
+                    && only.name() != null && !only.name().isBlank()) {
+                return only.name().trim();
+            }
+            return null;
+        }
+
+        // At an intersection, only inherit from a unique straight collinear same-class/same-layer road.
+        RoadSegment match = null;
+        for (RoadSegment cand : allIncident) {
+            if (cand.roadClass() != roadClass || cand.layer() != layer) {
+                continue;
+            }
+            double[] candOut = unitDirectionLeaving(cand, nodeId);
+            if (candOut == null) {
+                continue;
+            }
+            double straightCos = -(candOut[0] * outX + candOut[1] * outZ);
+            if (straightCos >= COLLINEAR_COS_THRESHOLD) {
+                if (match != null) {
+                    return null;
+                }
+                match = cand;
+            }
+        }
+        if (match == null || match.name() == null || match.name().isBlank()) {
+            return null;
+        }
+        return match.name().trim();
+    }
+
+    private static double[] unitDirectionLeaving(RoadSegment seg, int nodeId) {
+        int n = seg.vertexCount();
+        if (n < 2) {
+            return null;
+        }
+        if (seg.fromNode() == nodeId) {
+            int x0 = seg.x(0);
+            int z0 = seg.z(0);
+            for (int i = 1; i < n; i++) {
+                double dx = seg.x(i) - x0;
+                double dz = seg.z(i) - z0;
+                double len = Math.hypot(dx, dz);
+                if (len >= 1e-6) {
+                    return new double[]{dx / len, dz / len};
+                }
+            }
+        } else if (seg.toNode() == nodeId) {
+            int x0 = seg.x(n - 1);
+            int z0 = seg.z(n - 1);
+            for (int i = n - 2; i >= 0; i--) {
+                double dx = seg.x(i) - x0;
+                double dz = seg.z(i) - z0;
+                double len = Math.hypot(dx, dz);
+                if (len >= 1e-6) {
+                    return new double[]{dx / len, dz / len};
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String normalizeNameKey(String name) {
+        return name.trim().toLowerCase(java.util.Locale.ROOT).replace(".", "").replaceAll("\\s+", " ");
+    }
+
+    /** Clears the active drawing chain head and drops it if it was an orphan non-POI node. */
+    private void abandonChain() {
+        int head = chainNodeId;
+        chainNodeId = RoadSegment.NO_NODE;
+        if (head != RoadSegment.NO_NODE) {
+            RoadNode node = network.node(head);
+            if (node != null && node.type() != RoadNode.Type.POI
+                    && !segmentDegrees().containsKey(head)) {
+                network.removeNode(head);
+            }
+        }
     }
 
     /**
@@ -620,7 +760,7 @@ public final class RoadEditor {
         RoadSegment segment = network.segment(segmentId);
         selectedSegmentId = segment != null ? segmentId : RoadSegment.NO_SEGMENT;
         selectedNodeId = RoadSegment.NO_NODE;
-        chainNodeId = RoadSegment.NO_NODE;
+        abandonChain();
         selectedChain.clear();
         if (segment != null) {
             selectedChain.addAll(RoadChains.chainContaining(network, segmentId));
@@ -636,7 +776,7 @@ public final class RoadEditor {
         RoadSegment segment = network.segment(segmentId);
         selectedSegmentId = segment != null ? segmentId : RoadSegment.NO_SEGMENT;
         selectedNodeId = RoadSegment.NO_NODE;
-        chainNodeId = RoadSegment.NO_NODE;
+        abandonChain();
         selectedChain.clear();
         if (segment != null) {
             selectedChain.add(segmentId);
@@ -677,7 +817,7 @@ public final class RoadEditor {
      */
     private boolean toggleSelection(int clickedSegmentId, java.util.List<Integer> members) {
         selectedNodeId = RoadSegment.NO_NODE;
-        chainNodeId = RoadSegment.NO_NODE;
+        abandonChain();
         if (selectedChain.containsAll(members)) {
             selectedChain.removeAll(members);
             if (selectedChain.isEmpty()) {
@@ -711,7 +851,7 @@ public final class RoadEditor {
     public void restoreSelection(SelectionSnapshot snapshot) {
         selectedChain.clear();
         selectedNodeId = RoadSegment.NO_NODE;
-        chainNodeId = RoadSegment.NO_NODE;
+        abandonChain();
         selectedSegmentId = RoadSegment.NO_SEGMENT;
         if (snapshot == null) {
             return;
@@ -759,7 +899,7 @@ public final class RoadEditor {
     public void clearSelection() {
         selectedNodeId = RoadSegment.NO_NODE;
         selectedSegmentId = RoadSegment.NO_SEGMENT;
-        chainNodeId = RoadSegment.NO_NODE;
+        abandonChain();
         selectedChain.clear();
     }
 
@@ -932,6 +1072,7 @@ public final class RoadEditor {
             if (chainNodeId == nodeId) {
                 chainNodeId = RoadSegment.NO_NODE;
             }
+            pruneOrphanNodes();
             reclassifyNodes();
             return true;
         }

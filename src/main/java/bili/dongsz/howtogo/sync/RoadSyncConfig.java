@@ -32,6 +32,7 @@ public final class RoadSyncConfig {
     private static final ForgeConfigSpec.ConfigValue<List<? extends String>> WEB_EXPORT_DIMENSIONS;
     private static final ForgeConfigSpec.BooleanValue WEB_EXPORT_LANDSCAPE;
     private static final ForgeConfigSpec.BooleanValue WEB_EXPORT_ROADS;
+    private static final ForgeConfigSpec.BooleanValue WEB_EXPORT_CREATE_RAILS;
     private static final ForgeConfigSpec.BooleanValue WEB_EXPORT_DIVISIONS;
     private static final ForgeConfigSpec.IntValue WEB_EXPORT_MAX_TILE_RADIUS_REGIONS;
     private static final ForgeConfigSpec.BooleanValue WEB_EXPORT_BOUNDS_ENABLED;
@@ -117,6 +118,10 @@ public final class RoadSyncConfig {
         WEB_EXPORT_ROADS = builder
                 .comment("Whether to expose RoadMapSnapshot v3 JSON endpoints (/api/v1/roadmap, /api/v1/roads).")
                 .define("export_roads", true);
+
+        WEB_EXPORT_CREATE_RAILS = builder
+                .comment("Whether to include Create / Steam 'n' Rails tracks and train stations from Create's server railway graph in /api/v1/roadmap when Create is installed.")
+                .define("export_create_rails", true);
 
         WEB_EXPORT_DIVISIONS = builder
                 .comment("Whether to expose Administration Map endpoints (/api/v1/admin-map, /api/v1/divisions) and include divisions in roadmap responses.")
@@ -281,6 +286,10 @@ public final class RoadSyncConfig {
 
     public static boolean webExportRoads() {
         return !SPEC.isLoaded() || WEB_EXPORT_ROADS.get();
+    }
+
+    public static boolean webExportCreateRails() {
+        return !SPEC.isLoaded() || WEB_EXPORT_CREATE_RAILS.get();
     }
 
     public static boolean webExportDivisions() {
