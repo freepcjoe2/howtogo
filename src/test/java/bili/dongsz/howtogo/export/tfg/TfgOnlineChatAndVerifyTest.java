@@ -2,6 +2,7 @@ package bili.dongsz.howtogo.export.tfg;
 
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -11,6 +12,9 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -18,6 +22,7 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -231,7 +236,7 @@ class TfgOnlineChatAndVerifyTest {
             );
             assertEquals(401, wrongAuth.statusCode());
 
-            // 4. Valid POST -> 200 OK {"ok":true} and UTF-8 message delivered
+            // 4. Valid POST -> 200 OK {"ok":true,"delivered":1} and UTF-8 message delivered
             HttpResponse<String> okResp = client.send(
                 HttpRequest.newBuilder(URI.create(base + "/api/v1/chat/send"))
                     .header("Authorization", "Bearer super-secret-token")
@@ -241,7 +246,7 @@ class TfgOnlineChatAndVerifyTest {
                 HttpResponse.BodyHandlers.ofString()
             );
             assertEquals(200, okResp.statusCode());
-            assertEquals("{\"ok\":true}", okResp.body());
+            assertEquals("{\"ok\":true,\"delivered\":1}", okResp.body());
             assertEquals(1, received.size());
             assertEquals("550e8400-e29b-41d4-a716-446655440000", received.get(0).id());
             assertEquals(42L, received.get(0).seq());
@@ -269,8 +274,9 @@ class TfgOnlineChatAndVerifyTest {
             );
             assertEquals(400, missingFields.statusCode());
 
-            // 6. Oversized payload (> 16 KiB) -> 413
-            String oversized = "{\"id\":\"big\",\"senderIgn\":\"Alice\",\"content\":\"" + "a".repeat(20_000) + "\"}";
+            // 6. Oversized payload (> MAX_CHAT_BODY_BYTES) -> 413
+            String oversized = "{\"id\":\"big\",\"senderIgn\":\"Alice\",\"content\":\""
+                + "a".repeat(HelperHttpServer.MAX_CHAT_BODY_BYTES + 1024) + "\"}";
             HttpResponse<String> tooLarge = client.send(
                 HttpRequest.newBuilder(URI.create(base + "/api/v1/chat/send"))
                     .header("Authorization", "Bearer super-secret-token")
@@ -486,6 +492,515 @@ class TfgOnlineChatAndVerifyTest {
         } finally {
             mockWeb.stop(0);
         }
+    }
+
+    @Test
+    void versionAndHealthEndpointsReportProtocolV2AndCapabilities() throws Exception {
+        RegionProvider provider = minimalProvider();
+        HelperHttpServer srv = new HelperHttpServer("127.0.0.1", 0, "v2-secret", 60, provider);
+        srv.setModVersion("0.4.4");
+        srv.setInboundChatHandler(msg -> true);
+        srv.setChatEventBuffer(new TfgChatEventBuffer(64, null));
+        srv.setIgnVerifyStore(new TfgIgnVerifyStore());
+        srv.start();
+        try {
+            String base = "http://127.0.0.1:" + srv.getBoundPort();
+            HttpClient client = HttpClient.newHttpClient();
+
+            // 1. GET /api/v1/version requires Bearer auth
+            HttpResponse<String> unauth = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/v1/version")).GET().build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(401, unauth.statusCode());
+
+            // 2. GET /api/v1/version returns Protocol v2 metadata & capabilities
+            HttpResponse<String> verResp = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/v1/version"))
+                    .header("Authorization", "Bearer v2-secret")
+                    .GET().build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, verResp.statusCode());
+            String verBody = verResp.body();
+            assertTrue(verBody.contains("\"ok\":true"));
+            assertTrue(verBody.contains("\"server\":\"howtogo\""));
+            assertTrue(verBody.contains("\"modVersion\":\"0.4.4\""));
+            assertTrue(verBody.contains("\"protocolVersion\":2"));
+            assertTrue(verBody.contains("\"minClientProtocolVersion\":1"));
+            assertTrue(verBody.contains("\"terrain\":true"));
+            assertTrue(verBody.contains("\"roadmap\":true"));
+            assertTrue(verBody.contains("\"adminMap\":true"));
+            assertTrue(verBody.contains("\"chatBridge\":true"));
+            assertTrue(verBody.contains("\"chatPull\":true"));
+            assertTrue(verBody.contains("\"ignVerifyPull\":true"));
+
+            // 3. HEAD /api/v1/version succeeds with Content-Length
+            HttpResponse<Void> headVer = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/v1/version"))
+                    .header("Authorization", "Bearer v2-secret")
+                    .method("HEAD", HttpRequest.BodyPublishers.noBody())
+                    .build(),
+                HttpResponse.BodyHandlers.discarding()
+            );
+            assertEquals(200, headVer.statusCode());
+            assertTrue(headVer.headers().firstValueAsLong("Content-Length").orElse(0L) > 0L);
+
+            // 4. Public GET /health also exposes protocolVersion, modVersion, chatPull, ignVerifyPull
+            HttpResponse<String> healthResp = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/health")).GET().build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, healthResp.statusCode());
+            String healthBody = healthResp.body();
+            assertTrue(healthBody.contains("\"protocolVersion\":2"));
+            assertTrue(healthBody.contains("\"modVersion\":\"0.4.4\""));
+            assertTrue(healthBody.contains("\"chatBridge\":true"));
+            assertTrue(healthBody.contains("\"chatPull\":true"));
+            assertTrue(healthBody.contains("\"ignVerifyPull\":true"));
+
+            // 5. Disabling pull handlers flips capabilities to false
+            srv.setChatEventBuffer(null);
+            srv.setIgnVerifyStore(null);
+            HttpResponse<String> verOffResp = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/v1/version"))
+                    .header("Authorization", "Bearer v2-secret")
+                    .GET().build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertTrue(verOffResp.body().contains("\"chatPull\":false"));
+            assertTrue(verOffResp.body().contains("\"ignVerifyPull\":false"));
+        } finally {
+            srv.stop();
+        }
+    }
+
+    @Test
+    void chatEventsPullSupportsPaginationEtag304PersistenceEvictionAndLoopPrevention(@TempDir Path tempDir) throws Exception {
+        Path cacheFile = tempDir.resolve("tfgonline-cache").resolve("chat-events.jsonl");
+        TfgChatEventBuffer buffer = new TfgChatEventBuffer(TfgChatEventBuffer.DEFAULT_CAPACITY, cacheFile);
+        buffer.start();
+
+        List<TfgChatModels.WebChatMessage> inboundDelivered = new CopyOnWriteArrayList<>();
+        HelperHttpServer srv = new HelperHttpServer("127.0.0.1", 0, "pull-secret", 60, minimalProvider());
+        srv.setChatEventBuffer(buffer);
+        srv.setInboundChatHandler(inboundDelivered::add);
+        srv.start();
+        try {
+            String base = "http://127.0.0.1:" + srv.getBoundPort();
+            HttpClient client = HttpClient.newHttpClient();
+
+            // 1. Auth required
+            HttpResponse<String> unauth = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/v1/chat/events")).GET().build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(401, unauth.statusCode());
+
+            // 2. Empty initial poll + ETag / 304 Not Modified
+            HttpResponse<String> emptyResp = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/v1/chat/events"))
+                    .header("Authorization", "Bearer pull-secret")
+                    .GET().build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, emptyResp.statusCode());
+            String emptyBody = emptyResp.body();
+            assertTrue(emptyBody.contains("\"ok\":true"));
+            String epoch = extractJsonString(emptyBody, "bufferEpoch");
+            assertFalse(epoch.isBlank());
+            assertTrue(emptyBody.contains("\"oldestSeq\":0"));
+            assertTrue(emptyBody.contains("\"latestSeq\":0"));
+            assertTrue(emptyBody.contains("\"hasMore\":false"));
+            assertTrue(emptyBody.contains("\"messages\":[]"));
+            String emptyEtag = emptyResp.headers().firstValue("ETag").orElse("");
+            assertFalse(emptyEtag.isEmpty());
+
+            HttpResponse<String> empty304 = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/v1/chat/events?afterSeq=0&limit=50"))
+                    .header("Authorization", "Bearer pull-secret")
+                    .header("If-None-Match", emptyEtag)
+                    .GET().build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(304, empty304.statusCode());
+
+            // 3. Append events and verify pagination (limit=2 -> hasMore=true, then remainder -> hasMore=false + ETag)
+            buffer.append("ext-1", "chat", "Steve", "069a79f4-44e9-4726-a5be-fca90e38aaf5",
+                "Anyone have kaolin clay?", "2026-12-15T04:10:12Z");
+            buffer.append("ext-2", "join", "Alex", "11111111-2222-3333-4444-555555555555",
+                "Alex joined the game", "2026-12-15T04:10:15Z");
+            buffer.append("ext-3", "system", "Server", null,
+                "Backup finished", "2026-12-15T04:10:20Z");
+
+            HttpResponse<String> page1Resp = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/v1/chat/events?afterSeq=0&limit=2"))
+                    .header("Authorization", "Bearer pull-secret")
+                    .GET().build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, page1Resp.statusCode());
+            assertTrue(page1Resp.headers().firstValue("ETag").isEmpty(), "ETag omitted when hasMore=true");
+            String page1Body = page1Resp.body();
+            assertEquals(epoch, extractJsonString(page1Body, "bufferEpoch"));
+            assertTrue(page1Body.contains("\"oldestSeq\":1"));
+            assertTrue(page1Body.contains("\"latestSeq\":3"));
+            assertTrue(page1Body.contains("\"hasMore\":true"));
+            assertTrue(page1Body.contains("\"seq\":1,\"externalId\":\"ext-1\""));
+            assertTrue(page1Body.contains("\"senderIgn\":\"Steve\""));
+            assertTrue(page1Body.contains("\"seq\":2,\"externalId\":\"ext-2\",\"kind\":\"join\""));
+            assertFalse(page1Body.contains("\"externalId\":\"ext-3\""));
+
+            HttpResponse<String> page2Resp = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/v1/chat/events?afterSeq=2&limit=500"))
+                    .header("Authorization", "Bearer pull-secret")
+                    .GET().build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, page2Resp.statusCode());
+            String latestEtag = page2Resp.headers().firstValue("ETag").orElse("");
+            assertFalse(latestEtag.isEmpty());
+            String page2Body = page2Resp.body();
+            assertTrue(page2Body.contains("\"hasMore\":false"));
+            assertTrue(page2Body.contains("\"seq\":3,\"externalId\":\"ext-3\",\"kind\":\"system\""));
+            assertTrue(page2Body.contains("\"senderUuid\":null"));
+            assertFalse(page2Body.contains("\"externalId\":\"ext-2\""));
+
+            // 4. Conditional poll at afterSeq=3 with matching ETag -> 304 Not Modified
+            HttpResponse<String> caughtUp304 = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/v1/chat/events?afterSeq=3&limit=50"))
+                    .header("Authorization", "Bearer pull-secret")
+                    .header("If-None-Match", latestEtag)
+                    .GET().build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(304, caughtUp304.statusCode());
+
+            // 5. Loop prevention: POST /api/v1/chat/send does NOT append to pull buffer
+            String webMsgJson = """
+                {"id":"web-1","seq":99,"senderIgn":"WebUser","content":"Hello from web!"}
+                """;
+            HttpResponse<String> sendResp = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/v1/chat/send"))
+                    .header("Authorization", "Bearer pull-secret")
+                    .header("Content-Type", "application/json; charset=utf-8")
+                    .POST(HttpRequest.BodyPublishers.ofString(webMsgJson, StandardCharsets.UTF_8))
+                    .build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, sendResp.statusCode());
+            assertEquals(1, inboundDelivered.size());
+            assertEquals(3L, buffer.getLatestSeq());
+
+            // 6. New event busts ETag and returns 200 OK
+            buffer.append("ext-4", "death", "Steve", "069a79f4-44e9-4726-a5be-fca90e38aaf5",
+                "Steve fell from a high place", "2026-12-15T04:11:00Z");
+            HttpResponse<String> newEventResp = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/v1/chat/events?afterSeq=3&limit=50"))
+                    .header("Authorization", "Bearer pull-secret")
+                    .header("If-None-Match", latestEtag)
+                    .GET().build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, newEventResp.statusCode());
+            assertTrue(newEventResp.body().contains("\"seq\":4,\"externalId\":\"ext-4\",\"kind\":\"death\""));
+
+            // 7. Invalid query parameters -> 400
+            HttpResponse<String> badSeq = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/v1/chat/events?afterSeq=-5"))
+                    .header("Authorization", "Bearer pull-secret")
+                    .GET().build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(400, badSeq.statusCode());
+        } finally {
+            srv.stop();
+            buffer.stop();
+        }
+
+        // 8. Disk persistence across restarts (including resilience to a truncated trailing line)
+        assertTrue(Files.isRegularFile(cacheFile));
+        String savedEpoch = buffer.getBufferEpoch();
+        Files.writeString(cacheFile, "{\"seq\":999,\"truncated", StandardCharsets.UTF_8, StandardOpenOption.APPEND);
+
+        TfgChatEventBuffer reloaded = new TfgChatEventBuffer(TfgChatEventBuffer.DEFAULT_CAPACITY, cacheFile);
+        assertEquals(savedEpoch, reloaded.getBufferEpoch());
+        assertEquals(4L, reloaded.getLatestSeq());
+        assertEquals(4, reloaded.size());
+        TfgChatEventBuffer.ChatEvent fifth = reloaded.append("ext-5", "leave", "Alex",
+            "11111111-2222-3333-4444-555555555555", "Alex left the game", "2026-12-15T04:12:00Z");
+        assertNotNull(fifth);
+        assertEquals(5L, fifth.seq());
+
+        // 9. Ring buffer eviction preserves latest capacity events
+        TfgChatEventBuffer small = new TfgChatEventBuffer(16, null);
+        for (int i = 1; i <= 25; i++) {
+            small.append("id-" + i, "chat", "Steve", null, "msg " + i, "2026-12-15T04:00:00Z");
+        }
+        assertEquals(16, small.size());
+        TfgChatEventBuffer.EventPage evictedPage = small.queryAfter(0, 100);
+        assertEquals(10L, evictedPage.oldestSeq());
+        assertEquals(25L, evictedPage.latestSeq());
+        assertEquals(16, evictedPage.messages().size());
+        assertEquals(10L, evictedPage.messages().get(0).seq());
+    }
+
+    @Test
+    void batchChatSendDeduplicatesAndZeroOutboundModeMakesNoNetworkCalls() throws Exception {
+        List<TfgChatModels.WebChatMessage> delivered = new CopyOnWriteArrayList<>();
+        // Pull-only / zero-outbound engine (client == null)
+        TfgChatBridgeEngine pullOnlyEngine = new TfgChatBridgeEngine(
+            null,
+            5,
+            delivered::add,
+            msg -> {},
+            (msg, err) -> fail("Zero-outbound engine must never log network warnings: " + msg, err)
+        );
+        pullOnlyEngine.start();
+
+        HelperHttpServer srv = new HelperHttpServer("127.0.0.1", 0, "batch-secret", 60, minimalProvider());
+        srv.setInboundChatHandler(pullOnlyEngine::handleInboundMessage);
+        srv.start();
+        try {
+            // Enqueueing outbound & forcing flush/poll in pull-only mode must perform zero HTTP calls
+            pullOnlyEngine.enqueueOutbound(new TfgChatModels.ChatIngestItem(
+                "ext-zero", "chat", "Steve", null, "Should not push outbound", "2026-12-15T04:00:00Z"));
+            pullOnlyEngine.flushOutboundSafe();
+            pullOnlyEngine.pollOutboxOnceSafe();
+
+            String base = "http://127.0.0.1:" + srv.getBoundPort();
+            HttpClient client = HttpClient.newHttpClient();
+
+            // 1. Batch payload with duplicate ID -> delivered = 2
+            String batchBody = """
+                {
+                  "messages": [
+                    {"id":"b-1","seq":1,"senderIgn":"Alice","content":"First"},
+                    {"id":"b-2","seq":2,"senderIgn":"Bob","content":"Second"},
+                    {"id":"b-1","seq":1,"senderIgn":"Alice","content":"Duplicate first"}
+                  ]
+                }
+                """;
+            HttpResponse<String> batchResp = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/v1/chat/send"))
+                    .header("Authorization", "Bearer batch-secret")
+                    .header("Content-Type", "application/json; charset=utf-8")
+                    .POST(HttpRequest.BodyPublishers.ofString(batchBody, StandardCharsets.UTF_8))
+                    .build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, batchResp.statusCode());
+            assertEquals("{\"ok\":true,\"delivered\":2}", batchResp.body());
+            assertEquals(2, delivered.size());
+
+            // 2. Re-sending single already-delivered message -> delivered = 0
+            HttpResponse<String> dupSingle = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/v1/chat/send"))
+                    .header("Authorization", "Bearer batch-secret")
+                    .header("Content-Type", "application/json; charset=utf-8")
+                    .POST(HttpRequest.BodyPublishers.ofString(
+                        "{\"id\":\"b-2\",\"seq\":2,\"senderIgn\":\"Bob\",\"content\":\"Second\"}",
+                        StandardCharsets.UTF_8))
+                    .build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, dupSingle.statusCode());
+            assertEquals("{\"ok\":true,\"delivered\":0}", dupSingle.body());
+            assertEquals(2, delivered.size());
+
+            // 3. Batch > 50 items -> 400
+            StringBuilder tooMany = new StringBuilder("{\"messages\":[");
+            for (int i = 0; i < 51; i++) {
+                if (i > 0) tooMany.append(',');
+                tooMany.append("{\"id\":\"m-").append(i).append("\",\"senderIgn\":\"A\",\"content\":\"hi\"}");
+            }
+            tooMany.append("]}");
+            HttpResponse<String> overLimit = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/v1/chat/send"))
+                    .header("Authorization", "Bearer batch-secret")
+                    .POST(HttpRequest.BodyPublishers.ofString(tooMany.toString(), StandardCharsets.UTF_8))
+                    .build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(400, overLimit.statusCode());
+            assertEquals(2, delivered.size());
+        } finally {
+            srv.stop();
+            pullOnlyEngine.stop();
+        }
+    }
+
+    @Test
+    void ignVerifyPullClaimAndResultEndpointsFollowProtocolV2Spec() throws Exception {
+        AtomicLong clock = new AtomicLong(1_765_772_100_000L);
+        TfgIgnVerifyStore store = new TfgIgnVerifyStore(256, TfgIgnVerifyStore.DEFAULT_TTL_MS, clock::get);
+        List<HelperHttpServer.IgnVerifyResultPayload> feedbackReceived = new CopyOnWriteArrayList<>();
+
+        HelperHttpServer srv = new HelperHttpServer("127.0.0.1", 0, "verify-secret", 60, minimalProvider());
+        srv.setIgnVerifyStore(store);
+        srv.setIgnVerifyResultHandler(payload -> {
+            feedbackReceived.add(payload);
+            return "Steve".equalsIgnoreCase(payload.minecraftUsername());
+        });
+        srv.start();
+        try {
+            String base = "http://127.0.0.1:" + srv.getBoundPort();
+            HttpClient client = HttpClient.newHttpClient();
+
+            // 1. Auth & method enforcement on claim/result
+            HttpResponse<String> unauthClaim = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/v1/ign-verify/claim"))
+                    .POST(HttpRequest.BodyPublishers.ofString("{\"code\":\"internet tale outcome\"}"))
+                    .build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(401, unauthClaim.statusCode());
+
+            HttpResponse<String> getClaim = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/v1/ign-verify/claim"))
+                    .header("Authorization", "Bearer verify-secret")
+                    .GET().build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(405, getClaim.statusCode());
+
+            // 2. Claim before player runs /ign-verify -> 404 CLAIM_NOT_FOUND
+            HttpResponse<String> missingResp = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/v1/ign-verify/claim"))
+                    .header("Authorization", "Bearer verify-secret")
+                    .POST(HttpRequest.BodyPublishers.ofString("{\"code\":\"internet tale outcome\"}"))
+                    .build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(404, missingResp.statusCode());
+            assertTrue(missingResp.body().contains("\"ok\":false"));
+            assertTrue(missingResp.body().contains("\"code\":\"CLAIM_NOT_FOUND\""));
+
+            // 3. Player submits /ign-verify -> claim succeeds once (200) and consumes entry (second -> 404)
+            TfgIgnVerifyStore.Claim submitted = store.submit(
+                "  Internet   TALE  Outcome ",
+                "Steve",
+                "069a79f4-44e9-4726-a5be-fca90e38aaf5"
+            );
+            assertNotNull(submitted);
+            assertEquals("internet tale outcome", submitted.code());
+
+            HttpResponse<String> claimOk = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/v1/ign-verify/claim"))
+                    .header("Authorization", "Bearer verify-secret")
+                    .POST(HttpRequest.BodyPublishers.ofString("{\"code\":\"  INTERNET tale   outcome \"}"))
+                    .build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, claimOk.statusCode());
+            String claimBody = claimOk.body();
+            assertTrue(claimBody.contains("\"ok\":true"));
+            assertTrue(claimBody.contains("\"code\":\"internet tale outcome\""));
+            assertTrue(claimBody.contains("\"minecraftUsername\":\"Steve\""));
+            assertTrue(claimBody.contains("\"minecraftUuid\":\"069a79f4-44e9-4726-a5be-fca90e38aaf5\""));
+            assertFalse(extractJsonString(claimBody, "submittedAt").isBlank());
+
+            HttpResponse<String> claimReplay = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/v1/ign-verify/claim"))
+                    .header("Authorization", "Bearer verify-secret")
+                    .POST(HttpRequest.BodyPublishers.ofString("{\"code\":\"internet tale outcome\"}"))
+                    .build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(404, claimReplay.statusCode());
+
+            // 4. Claim TTL expiration (>15 minutes) -> 404
+            assertNotNull(store.submit("alpha beta gamma", "Steve", "069a79f4-44e9-4726-a5be-fca90e38aaf5"));
+            clock.addAndGet(TfgIgnVerifyStore.DEFAULT_TTL_MS + 1_000L);
+            HttpResponse<String> expiredClaim = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/v1/ign-verify/claim"))
+                    .header("Authorization", "Bearer verify-secret")
+                    .POST(HttpRequest.BodyPublishers.ofString("{\"code\":\"alpha beta gamma\"}"))
+                    .build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(404, expiredClaim.statusCode());
+
+            // 5. POST /api/v1/ign-verify/result (online player -> notified:true; offline -> notified:false)
+            String okFeedback = """
+                {
+                  "ok": true,
+                  "minecraftUsername": "Steve",
+                  "minecraftUuid": "069a79f4-44e9-4726-a5be-fca90e38aaf5",
+                  "displayName": "Steve Display",
+                  "message": "Verified as Steve on TFG Online (Steve Display)."
+                }
+                """;
+            HttpResponse<String> resOnline = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/v1/ign-verify/result"))
+                    .header("Authorization", "Bearer verify-secret")
+                    .POST(HttpRequest.BodyPublishers.ofString(okFeedback, StandardCharsets.UTF_8))
+                    .build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, resOnline.statusCode());
+            assertEquals("{\"ok\":true,\"notified\":true}", resOnline.body());
+
+            String errFeedback = """
+                {
+                  "ok": false,
+                  "minecraftUsername": "OfflinePlayer",
+                  "minecraftUuid": "11111111-2222-3333-4444-555555555555",
+                  "code": "IGN_MISMATCH",
+                  "message": "This code belongs to another IGN."
+                }
+                """;
+            HttpResponse<String> resOffline = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/v1/ign-verify/result"))
+                    .header("Authorization", "Bearer verify-secret")
+                    .POST(HttpRequest.BodyPublishers.ofString(errFeedback, StandardCharsets.UTF_8))
+                    .build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, resOffline.statusCode());
+            assertEquals("{\"ok\":true,\"notified\":false}", resOffline.body());
+            assertEquals(2, feedbackReceived.size());
+            assertTrue(feedbackReceived.get(0).ok());
+            assertFalse(feedbackReceived.get(1).ok());
+            assertEquals("IGN_MISMATCH", feedbackReceived.get(1).code());
+
+            // 6. Malformed result payload -> 400
+            HttpResponse<String> badResult = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/v1/ign-verify/result"))
+                    .header("Authorization", "Bearer verify-secret")
+                    .POST(HttpRequest.BodyPublishers.ofString("{\"ok\":true}"))
+                    .build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(400, badResult.statusCode());
+        } finally {
+            srv.stop();
+        }
+
+        // 7. Store capacity bound (evicts oldest beyond maxEntries)
+        TfgIgnVerifyStore bounded = new TfgIgnVerifyStore(2, TfgIgnVerifyStore.DEFAULT_TTL_MS, clock::get);
+        assertNotNull(bounded.submit("one two three", "P1", "uuid-1"));
+        assertNotNull(bounded.submit("four five six", "P2", "uuid-2"));
+        assertNotNull(bounded.submit("seven eight nine", "P3", "uuid-3"));
+        assertEquals(2, bounded.size());
+        assertNull(bounded.consume("one two three"));
+        assertNotNull(bounded.consume("four five six"));
+        assertNotNull(bounded.consume("seven eight nine"));
+    }
+
+    private static String extractJsonString(String json, String key) {
+        Matcher m = Pattern.compile("\"" + Pattern.quote(key) + "\":\"([^\"]*)\"").matcher(json);
+        assertTrue(m.find(), "Missing string field '" + key + "' in " + json);
+        return m.group(1);
+    }
+
+    private static RegionProvider minimalProvider() {
+        return new RegionProvider() {
+            @Override public List<DimensionInfo> listDimensions() { return List.of(); }
+            @Override public List<RegionSummary> listRegions(String dimensionId) { return List.of(); }
+            @Override public byte[] readRegionTfgt(String dimensionId, int rx, int rz) { return null; }
+            @Override public Map<String, Object> getStatusMetadata() { return Map.of("worldName", "Test"); }
+        };
     }
 
     private static void sendMockJson(com.sun.net.httpserver.HttpExchange ex, int status, String json) throws IOException {

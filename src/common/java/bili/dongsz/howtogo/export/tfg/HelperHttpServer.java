@@ -2,7 +2,9 @@ package bili.dongsz.howtogo.export.tfg;
 
 import bili.dongsz.howtogo.export.MapExportPayloadBuilder;
 import bili.dongsz.howtogo.webmap.RoadMapSnapshot;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.sun.net.httpserver.Headers;
@@ -21,6 +23,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -41,11 +44,30 @@ import java.util.regex.Pattern;
  * with Bearer auth, CORS headers, ETag/304 conditional requests, disk snapshot caching, and periodic refresh.
  */
 public final class HelperHttpServer {
-    public static final int MAX_CHAT_BODY_BYTES = 16 * 1024;
+    public static final int PROTOCOL_VERSION = 2;
+    public static final int MIN_CLIENT_PROTOCOL_VERSION = 1;
+    public static final int MAX_CHAT_BODY_BYTES = 128 * 1024;
+    public static final int MAX_CHAT_BATCH_SIZE = 50;
+    public static final int MAX_VERIFY_BODY_BYTES = 16 * 1024;
 
     @FunctionalInterface
     public interface InboundChatHandler {
-        void onInboundChat(TfgChatModels.WebChatMessage message);
+        boolean onInboundChat(TfgChatModels.WebChatMessage message);
+    }
+
+    public record IgnVerifyResultPayload(
+        boolean ok,
+        String minecraftUsername,
+        String minecraftUuid,
+        String displayName,
+        String code,
+        String message
+    ) {
+    }
+
+    @FunctionalInterface
+    public interface IgnVerifyResultHandler {
+        boolean onVerifyResult(IgnVerifyResultPayload payload);
     }
 
     private static final Pattern SAFE_DIM_PATTERN = Pattern.compile("^[a-zA-Z0-9_.:-]+$");
@@ -71,7 +93,11 @@ public final class HelperHttpServer {
     private final Object snapshotLock = new Object();
     private final long startedAtMs = System.currentTimeMillis();
 
+    private volatile String modVersion;
     private volatile InboundChatHandler inboundChatHandler;
+    private volatile TfgChatEventBuffer chatEventBuffer;
+    private volatile TfgIgnVerifyStore ignVerifyStore;
+    private volatile IgnVerifyResultHandler ignVerifyResultHandler;
 
     private HttpServer server;
     private ExecutorService executor;
@@ -181,12 +207,44 @@ public final class HelperHttpServer {
         return !authToken.isEmpty();
     }
 
+    public void setModVersion(String modVersion) {
+        this.modVersion = (modVersion == null || modVersion.isBlank()) ? null : modVersion.trim();
+    }
+
+    public String getModVersion() {
+        return resolveModVersion(provider != null ? provider.getStatusMetadata() : null);
+    }
+
     public void setInboundChatHandler(InboundChatHandler handler) {
         this.inboundChatHandler = handler;
     }
 
     public boolean hasInboundChatHandler() {
         return this.inboundChatHandler != null;
+    }
+
+    public void setChatEventBuffer(TfgChatEventBuffer buffer) {
+        this.chatEventBuffer = buffer;
+    }
+
+    public boolean hasChatEventBuffer() {
+        return this.chatEventBuffer != null;
+    }
+
+    public void setIgnVerifyStore(TfgIgnVerifyStore store) {
+        this.ignVerifyStore = store;
+    }
+
+    public boolean hasIgnVerifyStore() {
+        return this.ignVerifyStore != null;
+    }
+
+    public void setIgnVerifyResultHandler(IgnVerifyResultHandler handler) {
+        this.ignVerifyResultHandler = handler;
+    }
+
+    public boolean hasIgnVerifyResultHandler() {
+        return this.ignVerifyResultHandler != null;
     }
 
     /**
@@ -290,6 +348,36 @@ public final class HelperHttpServer {
                 return;
             }
 
+            if ("/api/v1/ign-verify/claim".equals(path)) {
+                if (!"POST".equalsIgnoreCase(method)) {
+                    sendJson(exchange, 405, "HEAD".equalsIgnoreCase(method),
+                        "{\"error\":{\"code\":\"METHOD_NOT_ALLOWED\",\"message\":\"Use POST\"}}");
+                    return;
+                }
+                if (!isAuthorized(exchange)) {
+                    sendJson(exchange, 401, false,
+                        "{\"error\":{\"code\":\"UNAUTHORIZED\",\"message\":\"Invalid Bearer token\"}}");
+                    return;
+                }
+                handleIgnVerifyClaim(exchange);
+                return;
+            }
+
+            if ("/api/v1/ign-verify/result".equals(path)) {
+                if (!"POST".equalsIgnoreCase(method)) {
+                    sendJson(exchange, 405, "HEAD".equalsIgnoreCase(method),
+                        "{\"error\":{\"code\":\"METHOD_NOT_ALLOWED\",\"message\":\"Use POST\"}}");
+                    return;
+                }
+                if (!isAuthorized(exchange)) {
+                    sendJson(exchange, 401, false,
+                        "{\"error\":{\"code\":\"UNAUTHORIZED\",\"message\":\"Invalid Bearer token\"}}");
+                    return;
+                }
+                handleIgnVerifyResult(exchange);
+                return;
+            }
+
             boolean isHead = "HEAD".equalsIgnoreCase(method);
             if (!"GET".equalsIgnoreCase(method) && !isHead) {
                 sendJson(exchange, 405, isHead,
@@ -308,12 +396,21 @@ public final class HelperHttpServer {
                 return;
             }
 
-            if ("/api/v1/dimensions".equals(path)) {
-                handleDimensions(exchange, isHead);
+            if ("/api/v1/version".equals(path)) {
+                handleVersion(exchange, isHead);
                 return;
             }
 
             String rawQuery = exchange.getRequestURI().getRawQuery();
+            if ("/api/v1/chat/events".equals(path)) {
+                handleChatEvents(exchange, isHead, rawQuery);
+                return;
+            }
+
+            if ("/api/v1/dimensions".equals(path)) {
+                handleDimensions(exchange, isHead);
+                return;
+            }
             if ("/api/v1/regions".equals(path)) {
                 String dim = parseDimensionParam(rawQuery);
                 if (dim == null) {
@@ -416,8 +513,13 @@ public final class HelperHttpServer {
 
     private void handleHealth(HttpExchange exchange, boolean isHead) throws IOException {
         long uptimeSec = Math.max(0L, (System.currentTimeMillis() - startedAtMs) / 1000L);
+        Map<String, Object> meta = provider != null ? provider.getStatusMetadata() : null;
+        String resolvedModVersion = resolveModVersion(meta);
+
         StringBuilder sb = new StringBuilder();
         sb.append("{\"ok\":true,\"mode\":\"forge\",\"server\":\"howtogo\"")
+          .append(",\"modVersion\":\"").append(escapeJson(resolvedModVersion)).append('"')
+          .append(",\"protocolVersion\":").append(PROTOCOL_VERSION)
           .append(",\"formatVersion\":").append(TfgtFormat.VERSION_V3)
           .append(",\"resolution\":").append(TfgtFormat.TERRAIN_RESOLUTION)
           .append(",\"roadmapVersion\":").append(RoadMapSnapshot.FORMAT_VERSION)
@@ -425,13 +527,16 @@ public final class HelperHttpServer {
           .append(",\"snapshotIntervalSec\":").append(snapshotIntervalSeconds)
           .append(",\"uptimeSec\":").append(uptimeSec);
 
-        Map<String, Object> meta = provider.getStatusMetadata();
         boolean terrainCap = true;
         boolean roadmapCap = true;
         boolean adminCap = true;
         if (meta != null) {
             for (Map.Entry<String, Object> e : meta.entrySet()) {
-                sb.append(",\"").append(escapeJson(e.getKey())).append("\":");
+                String key = e.getKey();
+                if ("modVersion".equals(key) || "protocolVersion".equals(key)) {
+                    continue;
+                }
+                sb.append(",\"").append(escapeJson(key)).append("\":");
                 Object v = e.getValue();
                 if (v == null) sb.append("null");
                 else if (v instanceof Number || v instanceof Boolean) sb.append(v);
@@ -444,8 +549,144 @@ public final class HelperHttpServer {
         sb.append(",\"capabilities\":{\"terrain\":").append(terrainCap)
           .append(",\"roadmap\":").append(roadmapCap)
           .append(",\"adminMap\":").append(adminCap)
-          .append(",\"chatBridge\":").append(inboundChatHandler != null).append("}}");
+          .append(",\"chatBridge\":").append(inboundChatHandler != null)
+          .append(",\"chatPull\":").append(chatEventBuffer != null)
+          .append(",\"ignVerifyPull\":").append(ignVerifyStore != null)
+          .append("}}");
         sendJson(exchange, 200, isHead, sb.toString());
+    }
+
+    private void handleVersion(HttpExchange exchange, boolean isHead) throws IOException {
+        Map<String, Object> meta = provider != null ? provider.getStatusMetadata() : null;
+        String resolvedModVersion = resolveModVersion(meta);
+
+        boolean terrainCap = true;
+        boolean roadmapCap = true;
+        boolean adminCap = true;
+        if (meta != null) {
+            if (meta.get("exportLandscape") instanceof Boolean b) terrainCap = b;
+            if (meta.get("exportRoads") instanceof Boolean b) roadmapCap = b;
+            if (meta.get("exportDivisions") instanceof Boolean b) adminCap = b;
+        }
+
+        StringBuilder sb = new StringBuilder(256);
+        sb.append("{\"ok\":true,\"server\":\"howtogo\"")
+          .append(",\"modVersion\":\"").append(escapeJson(resolvedModVersion)).append('"')
+          .append(",\"protocolVersion\":").append(PROTOCOL_VERSION)
+          .append(",\"minClientProtocolVersion\":").append(MIN_CLIENT_PROTOCOL_VERSION)
+          .append(",\"capabilities\":{\"terrain\":").append(terrainCap)
+          .append(",\"roadmap\":").append(roadmapCap)
+          .append(",\"adminMap\":").append(adminCap)
+          .append(",\"chatBridge\":").append(inboundChatHandler != null)
+          .append(",\"chatPull\":").append(chatEventBuffer != null)
+          .append(",\"ignVerifyPull\":").append(ignVerifyStore != null)
+          .append("}}");
+        exchange.getResponseHeaders().set("Cache-Control", "no-store");
+        sendJson(exchange, 200, isHead, sb.toString());
+    }
+
+    private String resolveModVersion(Map<String, Object> meta) {
+        String explicit = this.modVersion;
+        if (explicit != null && !explicit.isBlank()) {
+            return explicit;
+        }
+        if (meta != null && meta.get("modVersion") != null) {
+            String fromMeta = String.valueOf(meta.get("modVersion")).trim();
+            if (!fromMeta.isEmpty()) {
+                return fromMeta;
+            }
+        }
+        return "unknown";
+    }
+
+    private void handleChatEvents(HttpExchange exchange, boolean isHead, String rawQuery) throws IOException {
+        TfgChatEventBuffer buffer = this.chatEventBuffer;
+        if (buffer == null) {
+            sendJson(exchange, 503, isHead,
+                "{\"ok\":false,\"error\":{\"code\":\"CHAT_BRIDGE_DISABLED\",\"message\":\"Chat pull bridge is disabled on this server\"}}");
+            return;
+        }
+
+        long afterSeq = 0L;
+        String rawAfterSeq = parseQueryParam(rawQuery, "afterSeq");
+        if (rawAfterSeq != null && !rawAfterSeq.isBlank()) {
+            try {
+                afterSeq = Long.parseLong(rawAfterSeq.trim());
+            } catch (NumberFormatException err) {
+                sendJson(exchange, 400, isHead,
+                    "{\"ok\":false,\"error\":{\"code\":\"BAD_REQUEST\",\"message\":\"Invalid afterSeq parameter\"}}");
+                return;
+            }
+            if (afterSeq < 0L) {
+                sendJson(exchange, 400, isHead,
+                    "{\"ok\":false,\"error\":{\"code\":\"BAD_REQUEST\",\"message\":\"afterSeq must be non-negative\"}}");
+                return;
+            }
+        }
+
+        int limit = TfgChatEventBuffer.DEFAULT_PAGE_LIMIT;
+        String rawLimit = parseQueryParam(rawQuery, "limit");
+        if (rawLimit != null && !rawLimit.isBlank()) {
+            try {
+                int parsed = Integer.parseInt(rawLimit.trim());
+                limit = Math.max(1, Math.min(TfgChatEventBuffer.MAX_PAGE_LIMIT, parsed));
+            } catch (NumberFormatException err) {
+                sendJson(exchange, 400, isHead,
+                    "{\"ok\":false,\"error\":{\"code\":\"BAD_REQUEST\",\"message\":\"Invalid limit parameter\"}}");
+                return;
+            }
+        }
+
+        TfgChatEventBuffer.EventPage page = buffer.queryAfter(afterSeq, limit);
+        String etag = "\"chat-" + page.bufferEpoch() + "-" + page.latestSeq() + "\"";
+
+        if (!page.hasMore()
+            && page.messages().isEmpty()
+            && afterSeq >= page.latestSeq()
+            && matchesIfNoneMatch(exchange, etag)) {
+            exchange.getResponseHeaders().set("ETag", etag);
+            exchange.getResponseHeaders().set("Cache-Control", "no-store");
+            exchange.sendResponseHeaders(304, -1);
+            return;
+        }
+
+        StringBuilder sb = new StringBuilder(256 + page.messages().size() * 192);
+        sb.append("{\"ok\":true")
+          .append(",\"bufferEpoch\":\"").append(escapeJson(page.bufferEpoch())).append('"')
+          .append(",\"oldestSeq\":").append(page.oldestSeq())
+          .append(",\"latestSeq\":").append(page.latestSeq())
+          .append(",\"hasMore\":").append(page.hasMore())
+          .append(",\"messages\":[");
+        List<TfgChatEventBuffer.ChatEvent> messages = page.messages();
+        for (int i = 0; i < messages.size(); i++) {
+            if (i > 0) sb.append(',');
+            TfgChatEventBuffer.ChatEvent ev = messages.get(i);
+            sb.append("{\"seq\":").append(ev.seq())
+              .append(",\"externalId\":\"").append(escapeJson(ev.externalId())).append('"')
+              .append(",\"kind\":\"").append(escapeJson(ev.kind())).append('"')
+              .append(",\"senderIgn\":\"").append(escapeJson(ev.senderIgn())).append('"')
+              .append(",\"senderUuid\":");
+            if (ev.senderUuid() != null) {
+                sb.append('"').append(escapeJson(ev.senderUuid())).append('"');
+            } else {
+                sb.append("null");
+            }
+            sb.append(",\"content\":\"").append(escapeJson(ev.content())).append('"')
+              .append(",\"sentAt\":\"").append(escapeJson(ev.sentAt())).append("\"}");
+        }
+        sb.append("]}");
+
+        byte[] body = sb.toString().getBytes(StandardCharsets.UTF_8);
+        sendBytes(
+            exchange,
+            200,
+            isHead,
+            "application/json; charset=utf-8",
+            page.hasMore() ? null : etag,
+            null,
+            "no-store",
+            body
+        );
     }
 
     private void handleInboundChatSend(HttpExchange exchange) throws IOException {
@@ -459,7 +700,7 @@ public final class HelperHttpServer {
         byte[] bodyBytes = readLimitedBody(exchange.getRequestBody(), MAX_CHAT_BODY_BYTES);
         if (bodyBytes == null) {
             sendJson(exchange, 413, false,
-                "{\"error\":{\"code\":\"PAYLOAD_TOO_LARGE\",\"message\":\"Request body exceeds 16 KiB limit\"}}");
+                "{\"error\":{\"code\":\"PAYLOAD_TOO_LARGE\",\"message\":\"Request body exceeds limit\"}}");
             return;
         }
 
@@ -479,15 +720,172 @@ public final class HelperHttpServer {
             return;
         }
 
-        TfgChatModels.WebChatMessage message = TfgOnlineClient.parseWebChatMessage(parsed.getAsJsonObject());
+        JsonObject obj = parsed.getAsJsonObject();
+        if (obj.has("messages")) {
+            JsonElement messagesEl = obj.get("messages");
+            if (messagesEl == null || !messagesEl.isJsonArray()) {
+                sendJson(exchange, 400, false,
+                    "{\"error\":{\"code\":\"BAD_REQUEST\",\"message\":\"Expected messages to be a JSON array\"}}");
+                return;
+            }
+            JsonArray arr = messagesEl.getAsJsonArray();
+            if (arr.size() > MAX_CHAT_BATCH_SIZE) {
+                sendJson(exchange, 400, false,
+                    "{\"error\":{\"code\":\"BAD_REQUEST\",\"message\":\"Batch exceeds maximum of 50 messages\"}}");
+                return;
+            }
+            List<TfgChatModels.WebChatMessage> parsedBatch = new ArrayList<>(arr.size());
+            for (JsonElement el : arr) {
+                if (el == null || !el.isJsonObject()) {
+                    sendJson(exchange, 400, false,
+                        "{\"error\":{\"code\":\"BAD_REQUEST\",\"message\":\"Each item in messages must be a JSON object\"}}");
+                    return;
+                }
+                TfgChatModels.WebChatMessage msg = TfgOnlineClient.parseWebChatMessage(el.getAsJsonObject());
+                if (msg == null) {
+                    sendJson(exchange, 400, false,
+                        "{\"error\":{\"code\":\"BAD_REQUEST\",\"message\":\"Missing or invalid required fields (id, senderIgn, content)\"}}");
+                    return;
+                }
+                parsedBatch.add(msg);
+            }
+            int delivered = 0;
+            for (TfgChatModels.WebChatMessage msg : parsedBatch) {
+                if (handler.onInboundChat(msg)) {
+                    delivered++;
+                }
+            }
+            sendJson(exchange, 200, false, "{\"ok\":true,\"delivered\":" + delivered + "}");
+            return;
+        }
+
+        TfgChatModels.WebChatMessage message = TfgOnlineClient.parseWebChatMessage(obj);
         if (message == null) {
             sendJson(exchange, 400, false,
                 "{\"error\":{\"code\":\"BAD_REQUEST\",\"message\":\"Missing or invalid required fields (id, senderIgn, content)\"}}");
             return;
         }
 
-        handler.onInboundChat(message);
-        sendJson(exchange, 200, false, "{\"ok\":true}");
+        int delivered = handler.onInboundChat(message) ? 1 : 0;
+        sendJson(exchange, 200, false, "{\"ok\":true,\"delivered\":" + delivered + "}");
+    }
+
+    private void handleIgnVerifyClaim(HttpExchange exchange) throws IOException {
+        TfgIgnVerifyStore store = this.ignVerifyStore;
+        if (store == null) {
+            sendJson(exchange, 503, false,
+                "{\"ok\":false,\"error\":{\"code\":\"IGN_VERIFY_DISABLED\",\"message\":\"IGN verification pull is disabled on this server\"}}");
+            return;
+        }
+
+        byte[] bodyBytes = readLimitedBody(exchange.getRequestBody(), MAX_VERIFY_BODY_BYTES);
+        if (bodyBytes == null) {
+            sendJson(exchange, 413, false,
+                "{\"ok\":false,\"error\":{\"code\":\"PAYLOAD_TOO_LARGE\",\"message\":\"Request body exceeds limit\"}}");
+            return;
+        }
+
+        JsonObject obj = parseRequestJsonObject(bodyBytes);
+        if (obj == null) {
+            sendJson(exchange, 400, false,
+                "{\"ok\":false,\"error\":{\"code\":\"BAD_REQUEST\",\"message\":\"Malformed JSON object\"}}");
+            return;
+        }
+
+        String rawCode = jsonStringOrNull(obj, "code");
+        String normalizedCode = TfgChatFormat.normalizeVerificationCode(rawCode);
+        if (normalizedCode.isEmpty()) {
+            sendJson(exchange, 400, false,
+                "{\"ok\":false,\"error\":{\"code\":\"BAD_REQUEST\",\"message\":\"Missing or blank verification code\"}}");
+            return;
+        }
+
+        TfgIgnVerifyStore.Claim claim = store.consume(normalizedCode);
+        if (claim == null) {
+            sendJson(exchange, 404, false,
+                "{\"ok\":false,\"error\":{\"code\":\"CLAIM_NOT_FOUND\",\"message\":\"No pending claim for this code\"}}");
+            return;
+        }
+
+        StringBuilder sb = new StringBuilder(192);
+        sb.append("{\"ok\":true")
+          .append(",\"code\":\"").append(escapeJson(claim.code())).append('"')
+          .append(",\"minecraftUsername\":\"").append(escapeJson(claim.minecraftUsername())).append('"')
+          .append(",\"minecraftUuid\":\"").append(escapeJson(claim.minecraftUuid())).append('"')
+          .append(",\"submittedAt\":\"").append(escapeJson(claim.submittedAt())).append("\"}");
+        sendJson(exchange, 200, false, sb.toString());
+    }
+
+    private void handleIgnVerifyResult(HttpExchange exchange) throws IOException {
+        IgnVerifyResultHandler handler = this.ignVerifyResultHandler;
+        if (handler == null) {
+            sendJson(exchange, 503, false,
+                "{\"ok\":false,\"error\":{\"code\":\"IGN_VERIFY_DISABLED\",\"message\":\"IGN verification result delivery is disabled on this server\"}}");
+            return;
+        }
+
+        byte[] bodyBytes = readLimitedBody(exchange.getRequestBody(), MAX_VERIFY_BODY_BYTES);
+        if (bodyBytes == null) {
+            sendJson(exchange, 413, false,
+                "{\"ok\":false,\"error\":{\"code\":\"PAYLOAD_TOO_LARGE\",\"message\":\"Request body exceeds limit\"}}");
+            return;
+        }
+
+        JsonObject obj = parseRequestJsonObject(bodyBytes);
+        if (obj == null) {
+            sendJson(exchange, 400, false,
+                "{\"ok\":false,\"error\":{\"code\":\"BAD_REQUEST\",\"message\":\"Malformed JSON object\"}}");
+            return;
+        }
+
+        JsonElement okEl = obj.get("ok");
+        if (okEl == null || !okEl.isJsonPrimitive() || !okEl.getAsJsonPrimitive().isBoolean()) {
+            sendJson(exchange, 400, false,
+                "{\"ok\":false,\"error\":{\"code\":\"BAD_REQUEST\",\"message\":\"Missing boolean ok field\"}}");
+            return;
+        }
+
+        String minecraftUsername = jsonStringOrNull(obj, "minecraftUsername");
+        String minecraftUuid = jsonStringOrNull(obj, "minecraftUuid");
+        if ((minecraftUsername == null || minecraftUsername.isBlank())
+            && (minecraftUuid == null || minecraftUuid.isBlank())) {
+            sendJson(exchange, 400, false,
+                "{\"ok\":false,\"error\":{\"code\":\"BAD_REQUEST\",\"message\":\"At least one of minecraftUuid or minecraftUsername is required\"}}");
+            return;
+        }
+
+        IgnVerifyResultPayload payload = new IgnVerifyResultPayload(
+            okEl.getAsBoolean(),
+            minecraftUsername != null ? minecraftUsername.trim() : null,
+            minecraftUuid != null ? minecraftUuid.trim() : null,
+            jsonStringOrNull(obj, "displayName"),
+            jsonStringOrNull(obj, "code"),
+            jsonStringOrNull(obj, "message")
+        );
+
+        boolean notified = handler.onVerifyResult(payload);
+        sendJson(exchange, 200, false, "{\"ok\":true,\"notified\":" + notified + "}");
+    }
+
+    private static JsonObject parseRequestJsonObject(byte[] bodyBytes) {
+        String rawJson = new String(bodyBytes, StandardCharsets.UTF_8);
+        try {
+            JsonElement parsed = JsonParser.parseString(rawJson);
+            return (parsed != null && parsed.isJsonObject()) ? parsed.getAsJsonObject() : null;
+        } catch (JsonParseException err) {
+            return null;
+        }
+    }
+
+    private static String jsonStringOrNull(JsonObject obj, String key) {
+        if (obj == null || !obj.has(key)) {
+            return null;
+        }
+        JsonElement el = obj.get(key);
+        if (el == null || el.isJsonNull() || !el.isJsonPrimitive()) {
+            return null;
+        }
+        return el.getAsString();
     }
 
     private static byte[] readLimitedBody(InputStream in, int maxBytes) throws IOException {
@@ -795,7 +1193,15 @@ public final class HelperHttpServer {
                 case '\n' -> out.append("\\n");
                 case '\r' -> out.append("\\r");
                 case '\t' -> out.append("\\t");
-                default -> out.append(c);
+                case '\b' -> out.append("\\b");
+                case '\f' -> out.append("\\f");
+                default -> {
+                    if (c < 0x20) {
+                        out.append(String.format("\\u%04x", (int) c));
+                    } else {
+                        out.append(c);
+                    }
+                }
             }
         }
         return out.toString();

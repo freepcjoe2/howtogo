@@ -64,13 +64,17 @@ public final class TfgChatBridgeEngine {
         if (running.getAndSet(true)) {
             return;
         }
+        if (client == null || !client.isConfigured()) {
+            // Pull-only / zero-outbound mode: no outbound scheduler threads or polling tasks.
+            return;
+        }
         scheduler = Executors.newScheduledThreadPool(2, runnable -> {
             Thread t = new Thread(runnable, "howtogo-tfg-chat-bridge");
             t.setDaemon(true);
             return t;
         });
 
-        if (client != null && client.isConfigured() && outboxPollIntervalSeconds > 0) {
+        if (outboxPollIntervalSeconds > 0) {
             scheduler.scheduleWithFixedDelay(
                 this::pollOutboxOnceSafe,
                 outboxPollIntervalSeconds,

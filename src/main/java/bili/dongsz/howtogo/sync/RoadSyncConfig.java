@@ -44,7 +44,9 @@ public final class RoadSyncConfig {
     private static final ForgeConfigSpec.IntValue WEB_EXPORT_ROAD_TILE_PADDING_REGIONS;
     private static final ForgeConfigSpec.IntValue WEB_EXPORT_COMMAND_PERMISSION_LEVEL;
     private static final ForgeConfigSpec.ConfigValue<String> WEB_APP_URL;
+    private static final ForgeConfigSpec.ConfigValue<String> CHAT_TRANSPORT_MODE;
     private static final ForgeConfigSpec.BooleanValue CHAT_BRIDGE_ENABLED;
+    private static final ForgeConfigSpec.IntValue CHAT_BUFFER_SIZE;
     private static final ForgeConfigSpec.IntValue CHAT_OUTBOX_POLL_INTERVAL_SECONDS;
     private static final ForgeConfigSpec.BooleanValue CHAT_BRIDGE_SYSTEM_EVENTS;
 
@@ -168,19 +170,27 @@ public final class RoadSyncConfig {
                 .defineInRange("command_permission_level", 2, 0, 4);
 
         WEB_APP_URL = builder
-                .comment("Base URL of the TFG Online web app for outbound /ign-verify and live chat bridge requests, e.g. \"https://tfg-online.joe-univer.se\" (no trailing slash; blank disables outbound requests; overridden by TFG_HELPER_WEB_URL or TFG_ONLINE_URL).")
+                .comment("Optional base URL of the TFG Online web app for legacy outbound push/verify mode, e.g. \"https://tfg-online.joe-univer.se\" (no trailing slash; blank or pull transport mode disables all outbound HTTP requests; overridden by TFG_HELPER_WEB_URL or TFG_ONLINE_URL).")
                 .define("web_app_url", "");
 
+        CHAT_TRANSPORT_MODE = builder
+                .comment("Transport mode for TFG Online live chat and /ign-verify: \"pull\" (default, single-port zero-outbound Protocol v2), \"push\" (legacy outbound), or \"hybrid\" (overridden by TFG_HELPER_TRANSPORT_MODE).")
+                .define("chat_transport_mode", "pull");
+
         CHAT_BRIDGE_ENABLED = builder
-                .comment("Whether to enable two-way live server chat bridging (in-game chat ingest and inbound web chat broadcast; overridden by TFG_HELPER_CHAT_BRIDGE_ENABLED).")
+                .comment("Whether to enable two-way live server chat bridging (in-game chat pull buffer and inbound web chat broadcast; overridden by TFG_HELPER_CHAT_BRIDGE_ENABLED).")
                 .define("chat_bridge_enabled", true);
 
+        CHAT_BUFFER_SIZE = builder
+                .comment("Maximum number of Minecraft chat/system events retained in RAM and persisted to <world>/tfgonline-cache/chat-events.jsonl for GET /api/v1/chat/events (default 4096; overridden by TFG_HELPER_CHAT_BUFFER_SIZE).")
+                .defineInRange("chat_buffer_size", 4096, 16, 65536);
+
         CHAT_OUTBOX_POLL_INTERVAL_SECONDS = builder
-                .comment("Fallback polling interval in seconds for missed TFG Online -> Minecraft chat messages via /api/v1/server/chat/outbox (0 disables polling; overridden by TFG_HELPER_CHAT_OUTBOX_POLL_SECONDS).")
+                .comment("Legacy fallback polling interval in seconds for /api/v1/server/chat/outbox when chat_transport_mode is \"push\" or \"hybrid\" and web_app_url is set (ignored in default \"pull\" mode; 0 disables polling; overridden by TFG_HELPER_CHAT_OUTBOX_POLL_SECONDS).")
                 .defineInRange("chat_outbox_poll_interval_seconds", 5, 0, 300);
 
         CHAT_BRIDGE_SYSTEM_EVENTS = builder
-                .comment("Whether to forward player join, leave, and death system events to TFG Online chat in addition to player chat (overridden by TFG_HELPER_CHAT_BRIDGE_SYSTEM_EVENTS).")
+                .comment("Whether to include player join, leave, and death system events in the TFG Online chat stream in addition to player chat (overridden by TFG_HELPER_CHAT_BRIDGE_SYSTEM_EVENTS).")
                 .define("chat_bridge_system_events", true);
 
         builder.pop();
@@ -363,12 +373,52 @@ public final class RoadSyncConfig {
         return normalizeBaseUrl(raw);
     }
 
+    public static String chatTransportMode() {
+        String envMode = System.getenv("TFG_HELPER_TRANSPORT_MODE");
+        if (envMode == null || envMode.isBlank()) {
+            envMode = System.getenv("TFG_HELPER_CHAT_TRANSPORT_MODE");
+        }
+        String raw = (envMode != null && !envMode.isBlank())
+                ? envMode
+                : (SPEC.isLoaded() ? CHAT_TRANSPORT_MODE.get() : "pull");
+        if (raw == null) {
+            return "pull";
+        }
+        String normalized = raw.trim().toLowerCase(java.util.Locale.ROOT);
+        if ("push".equals(normalized) || "hybrid".equals(normalized) || "pull".equals(normalized)) {
+            return normalized;
+        }
+        return "pull";
+    }
+
+    /**
+     * Returns {@code true} only when legacy outbound HTTP push/poll/verify is explicitly enabled
+     * via non-pull {@link #chatTransportMode()} AND a non-blank {@link #webAppUrl()}.
+     */
+    public static boolean isOutboundPushEnabled() {
+        return !webAppUrl().isBlank() && !"pull".equals(chatTransportMode());
+    }
+
     public static boolean chatBridgeEnabled() {
         String envVal = System.getenv("TFG_HELPER_CHAT_BRIDGE_ENABLED");
         if (envVal != null && !envVal.isBlank()) {
             return Boolean.parseBoolean(envVal.trim());
         }
         return !SPEC.isLoaded() || CHAT_BRIDGE_ENABLED.get();
+    }
+
+    public static int chatBufferSize() {
+        String envVal = System.getenv("TFG_HELPER_CHAT_BUFFER_SIZE");
+        if (envVal != null && !envVal.isBlank()) {
+            try {
+                int parsed = Integer.parseInt(envVal.trim());
+                if (parsed >= 16 && parsed <= 65536) {
+                    return parsed;
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return SPEC.isLoaded() ? CHAT_BUFFER_SIZE.get() : 4096;
     }
 
     public static int chatOutboxPollIntervalSeconds() {

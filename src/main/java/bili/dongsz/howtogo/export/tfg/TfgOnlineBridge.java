@@ -12,6 +12,7 @@ import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.ServerChatEvent;
@@ -21,11 +22,13 @@ import net.minecraftforge.event.server.ServerStartedEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
 
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Forge 1.20.1 server-side integration for TFG Online:
@@ -40,8 +43,11 @@ public final class TfgOnlineBridge {
     private static final long VERIFY_COOLDOWN_MS = 3_000L;
 
     private static final ConcurrentHashMap<UUID, Long> VERIFY_COOLDOWNS = new ConcurrentHashMap<>();
+    private static final TfgIgnVerifyStore IGN_VERIFY_STORE = new TfgIgnVerifyStore();
+    private static final TfgChatModels.WebChatDeduplicator FALLBACK_DEDUPLICATOR = new TfgChatModels.WebChatDeduplicator();
 
     private static volatile MinecraftServer activeServer;
+    private static volatile TfgChatEventBuffer chatEventBuffer;
     private static volatile TfgChatBridgeEngine chatEngine;
     private static volatile ExecutorService verifyExecutor;
     private static volatile CachedClient cachedVerifyClient;
@@ -78,28 +84,90 @@ public final class TfgOnlineBridge {
         return TfgOnlineBridge::onInboundHttpChat;
     }
 
+    /**
+     * Returns the active disk-backed chat pull ring buffer when chat bridging is enabled,
+     * or {@code null} when disabled.
+     */
+    public static synchronized TfgChatEventBuffer getChatEventBuffer(MinecraftServer server) {
+        if (!RoadSyncConfig.chatBridgeEnabled()) {
+            return null;
+        }
+        if (chatEventBuffer == null && server != null) {
+            startChatEventBuffer(server);
+        }
+        return chatEventBuffer;
+    }
+
+    /**
+     * Returns the in-memory 15-minute TTL claim store for {@code POST /api/v1/ign-verify/claim}.
+     */
+    public static TfgIgnVerifyStore getIgnVerifyStore() {
+        return IGN_VERIFY_STORE;
+    }
+
+    /**
+     * Returns the in-game feedback delivery handler for {@code POST /api/v1/ign-verify/result}.
+     */
+    public static HelperHttpServer.IgnVerifyResultHandler createIgnVerifyResultHandler() {
+        return TfgOnlineBridge::onIgnVerifyResult;
+    }
+
     private static synchronized void onServerStarted(ServerStartedEvent event) {
         activeServer = event.getServer();
         VERIFY_COOLDOWNS.clear();
+        IGN_VERIFY_STORE.clear();
+        FALLBACK_DEDUPLICATOR.clear();
 
-        verifyExecutor = Executors.newFixedThreadPool(2, runnable -> {
-            Thread t = new Thread(runnable, "howtogo-tfg-verify");
-            t.setDaemon(true);
-            return t;
-        });
-
+        if (RoadSyncConfig.chatBridgeEnabled()) {
+            startChatEventBuffer(activeServer);
+        }
         startChatEngine();
     }
 
     private static synchronized void onServerStopping(ServerStoppingEvent event) {
         stopChatEngine();
+        stopChatEventBuffer();
         if (verifyExecutor != null) {
             verifyExecutor.shutdownNow();
             verifyExecutor = null;
         }
         cachedVerifyClient = null;
+        IGN_VERIFY_STORE.clear();
+        FALLBACK_DEDUPLICATOR.clear();
         VERIFY_COOLDOWNS.clear();
         activeServer = null;
+    }
+
+    private static synchronized void startChatEventBuffer(MinecraftServer server) {
+        stopChatEventBuffer();
+        if (server == null || !RoadSyncConfig.chatBridgeEnabled()) {
+            return;
+        }
+        Path cacheFile = server.getWorldPath(LevelResource.ROOT)
+            .resolve("tfgonline-cache")
+            .resolve("chat-events.jsonl");
+        int capacity = RoadSyncConfig.chatBufferSize();
+        TfgChatEventBuffer buffer = new TfgChatEventBuffer(
+            capacity,
+            cacheFile,
+            TfgChatEventBuffer.DEFAULT_FLUSH_DEBOUNCE_MS,
+            (msg, err) -> {
+                if (err != null) {
+                    HowToGo.LOGGER.warn("{}", msg, err);
+                } else {
+                    HowToGo.LOGGER.warn("{}", msg);
+                }
+            }
+        );
+        buffer.start();
+        chatEventBuffer = buffer;
+    }
+
+    private static synchronized void stopChatEventBuffer() {
+        if (chatEventBuffer != null) {
+            chatEventBuffer.stop();
+            chatEventBuffer = null;
+        }
     }
 
     private static synchronized void startChatEngine() {
@@ -109,11 +177,13 @@ public final class TfgOnlineBridge {
             return;
         }
 
-        String webUrl = RoadSyncConfig.webAppUrl();
-        String token = RoadSyncConfig.webExportAuthToken();
-        int pollSeconds = RoadSyncConfig.chatOutboxPollIntervalSeconds();
+        boolean outboundEnabled = RoadSyncConfig.isOutboundPushEnabled();
+        String mode = RoadSyncConfig.chatTransportMode();
+        TfgOnlineClient client = outboundEnabled
+            ? new TfgOnlineClient(RoadSyncConfig.webAppUrl(), RoadSyncConfig.webExportAuthToken())
+            : null;
+        int pollSeconds = outboundEnabled ? RoadSyncConfig.chatOutboxPollIntervalSeconds() : 0;
 
-        TfgOnlineClient client = new TfgOnlineClient(webUrl, token);
         TfgChatBridgeEngine engine = new TfgChatBridgeEngine(
             client,
             pollSeconds,
@@ -130,16 +200,20 @@ public final class TfgOnlineBridge {
         engine.start();
         chatEngine = engine;
 
-        if (client.isConfigured()) {
+        if (outboundEnabled && client != null && client.isConfigured()) {
             HowToGo.LOGGER.info(
-                "[HowToGo] tfg-online | chat bridge active (webUrl={}, outboxPoll={}s, systemEvents={})",
+                "[HowToGo] tfg-online | chat bridge active (mode={}, webUrl={}, outboxPoll={}s, bufferSize={}, systemEvents={})",
+                mode,
                 client.getBaseUrl(),
                 pollSeconds,
+                RoadSyncConfig.chatBufferSize(),
                 RoadSyncConfig.chatBridgeSystemEvents()
             );
         } else {
             HowToGo.LOGGER.info(
-                "[HowToGo] tfg-online | outbound chat ingest & outbox polling inactive (set [web_export].web_app_url or TFG_HELPER_WEB_URL)"
+                "[HowToGo] tfg-online | chat bridge active in single-port pull mode (zero outbound HTTP, bufferSize={}, systemEvents={})",
+                RoadSyncConfig.chatBufferSize(),
+                RoadSyncConfig.chatBridgeSystemEvents()
             );
         }
     }
@@ -194,18 +268,33 @@ public final class TfgOnlineBridge {
         }
         VERIFY_COOLDOWNS.put(playerUuid, now);
 
-        TfgOnlineClient client = getVerifyClient();
-        if (!client.isConfigured()) {
-            HowToGo.LOGGER.warn("[HowToGo] /ign-verify invoked by {}, but [web_export].web_app_url / TFG_HELPER_WEB_URL is not configured.",
-                player.getGameProfile().getName());
+        // Identity comes exclusively from the executing ServerPlayer's GameProfile, never from user arguments.
+        String canonicalIgn = player.getGameProfile().getName();
+        UUID profileUuid = player.getGameProfile().getId() != null ? player.getGameProfile().getId() : playerUuid;
+        String uuidStr = profileUuid.toString();
+
+        if (!RoadSyncConfig.isOutboundPushEnabled()) {
+            TfgIgnVerifyStore.Claim stored = IGN_VERIFY_STORE.submit(normalizedCode, canonicalIgn, uuidStr);
+            if (stored == null) {
+                player.sendSystemMessage(
+                    Component.literal("Invalid verification code format. Usage: /ign-verify <word1> <word2> <word3>")
+                        .withStyle(ChatFormatting.RED)
+                );
+                return 0;
+            }
             player.sendSystemMessage(
-                Component.literal("IGN verification service is temporarily unavailable. Please contact a server administrator.")
-                    .withStyle(ChatFormatting.RED)
+                Component.literal("Verification code submitted — check your TFG Online Profile page to complete.")
+                    .withStyle(ChatFormatting.AQUA)
             );
-            return 0;
+            return 1;
         }
 
-        ExecutorService exec = verifyExecutor;
+        if ("hybrid".equals(RoadSyncConfig.chatTransportMode())) {
+            IGN_VERIFY_STORE.submit(normalizedCode, canonicalIgn, uuidStr);
+        }
+
+        TfgOnlineClient client = getVerifyClient();
+        ExecutorService exec = getOrCreateVerifyExecutor();
         MinecraftServer server = activeServer != null ? activeServer : source.getServer();
         if (exec == null || exec.isShutdown() || server == null) {
             player.sendSystemMessage(
@@ -214,10 +303,6 @@ public final class TfgOnlineBridge {
             );
             return 0;
         }
-
-        // Identity comes exclusively from the executing ServerPlayer, never from user arguments.
-        String canonicalIgn = player.getGameProfile().getName();
-        String uuidStr = playerUuid.toString();
 
         player.sendSystemMessage(
             Component.literal("Verifying your IGN with TFG Online...").withStyle(ChatFormatting.GRAY)
@@ -235,6 +320,77 @@ public final class TfgOnlineBridge {
         });
 
         return 1;
+    }
+
+    private static synchronized ExecutorService getOrCreateVerifyExecutor() {
+        if (verifyExecutor == null || verifyExecutor.isShutdown()) {
+            verifyExecutor = Executors.newFixedThreadPool(2, runnable -> {
+                Thread t = new Thread(runnable, "howtogo-tfg-verify");
+                t.setDaemon(true);
+                return t;
+            });
+        }
+        return verifyExecutor;
+    }
+
+    private static boolean onIgnVerifyResult(HelperHttpServer.IgnVerifyResultPayload payload) {
+        MinecraftServer server = activeServer;
+        if (server == null || payload == null || !server.isRunning()) {
+            return false;
+        }
+        try {
+            return server.submit(() -> deliverPullIgnVerifyResultOnServerThread(server, payload))
+                .get(3, TimeUnit.SECONDS);
+        } catch (Exception err) {
+            HowToGo.LOGGER.warn("[HowToGo] Failed delivering /ign-verify result feedback: {}", err.getMessage());
+            return false;
+        }
+    }
+
+    private static boolean deliverPullIgnVerifyResultOnServerThread(
+        MinecraftServer server,
+        HelperHttpServer.IgnVerifyResultPayload payload
+    ) {
+        ServerPlayer target = null;
+        if (payload.minecraftUuid() != null && !payload.minecraftUuid().isBlank()) {
+            try {
+                UUID uuid = UUID.fromString(payload.minecraftUuid().trim());
+                target = server.getPlayerList().getPlayer(uuid);
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+        if (target == null && payload.minecraftUsername() != null && !payload.minecraftUsername().isBlank()) {
+            String wantedName = payload.minecraftUsername().trim();
+            for (ServerPlayer candidate : server.getPlayerList().getPlayers()) {
+                if (candidate.getGameProfile().getName().equalsIgnoreCase(wantedName)) {
+                    target = candidate;
+                    break;
+                }
+            }
+        }
+        if (target == null || target.hasDisconnected()) {
+            return false;
+        }
+
+        String text = TfgChatFormat.sanitizeChatContent(payload.message());
+        if (text.isEmpty()) {
+            if (payload.ok()) {
+                String ign = payload.minecraftUsername() != null && !payload.minecraftUsername().isBlank()
+                    ? TfgChatFormat.sanitizeIgn(payload.minecraftUsername())
+                    : target.getGameProfile().getName();
+                String displayName = TfgChatFormat.sanitizeChatContent(payload.displayName());
+                text = displayName.isEmpty()
+                    ? ("Verified as " + ign + " on TFG Online.")
+                    : ("Verified as " + ign + " on TFG Online (" + displayName + ").");
+            } else {
+                text = "IGN verification failed. Please check your TFG Online Profile page.";
+            }
+        }
+
+        target.sendSystemMessage(
+            Component.literal(text).withStyle(payload.ok() ? ChatFormatting.GREEN : ChatFormatting.RED)
+        );
+        return true;
     }
 
     private static void deliverIgnVerifyFeedback(
@@ -279,8 +435,7 @@ public final class TfgOnlineBridge {
     }
 
     private static void onServerChat(ServerChatEvent event) {
-        TfgChatBridgeEngine engine = chatEngine;
-        if (engine == null || !engine.isRunning() || !RoadSyncConfig.chatBridgeEnabled()) {
+        if (!RoadSyncConfig.chatBridgeEnabled()) {
             return;
         }
         ServerPlayer player = event.getPlayer();
@@ -299,7 +454,7 @@ public final class TfgOnlineBridge {
         if (ign.isEmpty()) {
             return;
         }
-        engine.enqueueOutbound(new TfgChatModels.ChatIngestItem(
+        recordOutgoingChatEvent(new TfgChatModels.ChatIngestItem(
             UUID.randomUUID().toString(),
             "chat",
             ign,
@@ -313,17 +468,14 @@ public final class TfgOnlineBridge {
         if (!(event.getEntity() instanceof ServerPlayer player)) {
             return;
         }
-        TfgChatBridgeEngine engine = chatEngine;
-        if (engine == null || !engine.isRunning()
-            || !RoadSyncConfig.chatBridgeEnabled()
-            || !RoadSyncConfig.chatBridgeSystemEvents()) {
+        if (!RoadSyncConfig.chatBridgeEnabled() || !RoadSyncConfig.chatBridgeSystemEvents()) {
             return;
         }
         String ign = TfgChatFormat.sanitizeIgn(player.getGameProfile().getName());
         if (ign.isEmpty()) {
             return;
         }
-        engine.enqueueOutbound(new TfgChatModels.ChatIngestItem(
+        recordOutgoingChatEvent(new TfgChatModels.ChatIngestItem(
             UUID.randomUUID().toString(),
             "join",
             ign,
@@ -338,17 +490,14 @@ public final class TfgOnlineBridge {
             return;
         }
         VERIFY_COOLDOWNS.remove(player.getUUID());
-        TfgChatBridgeEngine engine = chatEngine;
-        if (engine == null || !engine.isRunning()
-            || !RoadSyncConfig.chatBridgeEnabled()
-            || !RoadSyncConfig.chatBridgeSystemEvents()) {
+        if (!RoadSyncConfig.chatBridgeEnabled() || !RoadSyncConfig.chatBridgeSystemEvents()) {
             return;
         }
         String ign = TfgChatFormat.sanitizeIgn(player.getGameProfile().getName());
         if (ign.isEmpty()) {
             return;
         }
-        engine.enqueueOutbound(new TfgChatModels.ChatIngestItem(
+        recordOutgoingChatEvent(new TfgChatModels.ChatIngestItem(
             UUID.randomUUID().toString(),
             "leave",
             ign,
@@ -362,10 +511,7 @@ public final class TfgOnlineBridge {
         if (!(event.getEntity() instanceof ServerPlayer player)) {
             return;
         }
-        TfgChatBridgeEngine engine = chatEngine;
-        if (engine == null || !engine.isRunning()
-            || !RoadSyncConfig.chatBridgeEnabled()
-            || !RoadSyncConfig.chatBridgeSystemEvents()) {
+        if (!RoadSyncConfig.chatBridgeEnabled() || !RoadSyncConfig.chatBridgeSystemEvents()) {
             return;
         }
         String ign = TfgChatFormat.sanitizeIgn(player.getGameProfile().getName());
@@ -382,7 +528,7 @@ public final class TfgOnlineBridge {
         if (content.isEmpty()) {
             content = ign + " died";
         }
-        engine.enqueueOutbound(new TfgChatModels.ChatIngestItem(
+        recordOutgoingChatEvent(new TfgChatModels.ChatIngestItem(
             UUID.randomUUID().toString(),
             "death",
             ign,
@@ -392,13 +538,33 @@ public final class TfgOnlineBridge {
         ));
     }
 
-    private static void onInboundHttpChat(TfgChatModels.WebChatMessage message) {
+    private static void recordOutgoingChatEvent(TfgChatModels.ChatIngestItem item) {
+        if (item == null) {
+            return;
+        }
+        TfgChatEventBuffer buffer = chatEventBuffer;
+        if (buffer != null) {
+            buffer.append(item);
+        }
+        TfgChatBridgeEngine engine = chatEngine;
+        if (engine != null && engine.isRunning() && RoadSyncConfig.isOutboundPushEnabled()) {
+            engine.enqueueOutbound(item);
+        }
+    }
+
+    private static boolean onInboundHttpChat(TfgChatModels.WebChatMessage message) {
         TfgChatBridgeEngine engine = chatEngine;
         if (engine != null) {
-            engine.handleInboundMessage(message);
-        } else {
-            dispatchBroadcastToServer(message);
+            return engine.handleInboundMessage(message);
         }
+        if (message == null || message.id() == null || message.id().isBlank()) {
+            return false;
+        }
+        if (!FALLBACK_DEDUPLICATOR.tryMarkDelivered(message.id(), System.currentTimeMillis())) {
+            return false;
+        }
+        dispatchBroadcastToServer(message);
+        return true;
     }
 
     private static void dispatchBroadcastToServer(TfgChatModels.WebChatMessage message) {

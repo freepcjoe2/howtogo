@@ -17,6 +17,7 @@ import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.server.ServerStartedEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
+import net.minecraftforge.fml.ModList;
 
 import java.io.IOException;
 import java.util.List;
@@ -113,14 +114,23 @@ public final class WebExportManager {
                 snapshotInterval,
                 snapshotDims
             );
+            httpServer.setModVersion(resolveModVersion());
             httpServer.setInboundChatHandler(TfgOnlineBridge.createInboundHttpHandler());
+            httpServer.setChatEventBuffer(TfgOnlineBridge.getChatEventBuffer(activeServer));
+            httpServer.setIgnVerifyStore(TfgOnlineBridge.getIgnVerifyStore());
+            httpServer.setIgnVerifyResultHandler(TfgOnlineBridge.createIgnVerifyResultHandler());
             httpServer.start();
             HowToGo.LOGGER.info(
-                "[HowToGo] export | HTTP server listening on http://{}:{} (auth={}, chatBridge={}, TFGT v3 + roadmap + admin-map, snapshotInterval={}s)",
+                "[HowToGo] export | HTTP server listening on http://{}:{} (protocol=v{}, modVersion={}, auth={}, transport={}, chatBridge={}, chatPull={}, ignVerifyPull={}, TFGT v3 + roadmap + admin-map, snapshotInterval={}s)",
                 httpServer.getBindAddress(),
                 httpServer.getBoundPort(),
+                HelperHttpServer.PROTOCOL_VERSION,
+                httpServer.getModVersion(),
                 token != null && !token.isBlank() ? "bearer" : "open",
+                RoadSyncConfig.chatTransportMode(),
                 httpServer.hasInboundChatHandler() ? "on" : "off",
+                httpServer.hasChatEventBuffer() ? "on" : "off",
+                httpServer.hasIgnVerifyStore() ? "on" : "off",
                 snapshotInterval
             );
             return true;
@@ -175,16 +185,19 @@ public final class WebExportManager {
             ? ("pad=" + RoadSyncConfig.webExportRoadTilePaddingRegions())
             : "off";
 
-        String webUrlDesc = RoadSyncConfig.webAppUrl().isBlank() ? "off" : RoadSyncConfig.webAppUrl();
+        String webUrlDesc = RoadSyncConfig.isOutboundPushEnabled() ? RoadSyncConfig.webAppUrl() : "off(pull)";
         String chatBridgeDesc = RoadSyncConfig.chatBridgeEnabled()
-            ? ("on(poll=" + RoadSyncConfig.chatOutboxPollIntervalSeconds() + "s,sys=" + RoadSyncConfig.chatBridgeSystemEvents() + ")")
+            ? ("on(mode=" + RoadSyncConfig.chatTransportMode()
+                + ",buf=" + RoadSyncConfig.chatBufferSize()
+                + ",sys=" + RoadSyncConfig.chatBridgeSystemEvents() + ")")
             : "off";
 
         source.sendSuccess(() -> Component.literal(String.format(
-            "[HowToGo] export-http: %s (%s:%d, auth=%s, TFGT v3 512x512 + roadmap + admin-map) | interval=%ds | bounds=%s | nearRoads=%s | chatBridge=%s | webUrl=%s | refreshing=%s",
+            "[HowToGo] export-http: %s (%s:%d, protocol=v%d, auth=%s, TFGT v3 512x512 + roadmap + admin-map) | interval=%ds | bounds=%s | nearRoads=%s | chatBridge=%s | outbound=%s | refreshing=%s",
             running ? "running" : "stopped",
             bind,
             port,
+            HelperHttpServer.PROTOCOL_VERSION,
             auth,
             RoadSyncConfig.webExportSnapshotIntervalSeconds(),
             boundsDesc,
@@ -282,6 +295,18 @@ public final class WebExportManager {
                 player.sendSystemMessage(Component.literal(text));
             }
         });
+    }
+
+    private static String resolveModVersion() {
+        try {
+            if (ModList.get() != null) {
+                return ModList.get().getModContainerById(HowToGo.MODID)
+                    .map(container -> container.getModInfo().getVersion().toString())
+                    .orElse("unknown");
+            }
+        } catch (Throwable ignored) {
+        }
+        return "unknown";
     }
 
     private record RefreshSummary(long timestampMs, long durationMs, int writtenRegions, String error) {
