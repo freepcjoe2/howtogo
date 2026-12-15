@@ -4,10 +4,12 @@ import bili.dongsz.howtogo.export.ExportBounds;
 import bili.dongsz.howtogo.export.MapExportPayloadBuilder;
 import bili.dongsz.howtogo.export.tfg.BlockMetadataResolver.ResolvedBlock;
 import bili.dongsz.howtogo.road.RoadNetwork;
+import bili.dongsz.howtogo.road.RoadSegment;
 import bili.dongsz.howtogo.road.RoadStorage;
 import bili.dongsz.howtogo.sync.RoadSyncCodec;
 import bili.dongsz.howtogo.sync.RoadSyncConfig;
 import bili.dongsz.howtogo.sync.RoadSyncServer;
+import bili.dongsz.howtogo.webmap.RoadMapSnapshot;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
@@ -53,9 +55,24 @@ public final class ForgeWorldRegionProvider implements RegionProvider {
 
     private record MemoizedJson(String keySignature, JsonSnapshot snapshot) {}
 
+    private record CreateRailExport(
+        int version,
+        List<RoadSegment> segments,
+        List<MapExportPayloadBuilder.ExternalStation> stations
+    ) {
+        static final CreateRailExport EMPTY = new CreateRailExport(Integer.MIN_VALUE, List.of(), List.of());
+
+        List<RoadMapSnapshot.ReadOnlyLayer> layers() {
+            return segments.isEmpty()
+                ? List.of()
+                : List.of(new RoadMapSnapshot.ReadOnlyLayer("CREATE", segments));
+        }
+    }
+
     private final MinecraftServer server;
     private final ConcurrentHashMap<String, MemoizedJson> roadmapCache = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, MemoizedJson> adminMapCache = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, CreateRailExport> createRailCache = new ConcurrentHashMap<>();
 
     public ForgeWorldRegionProvider(MinecraftServer server) {
         this.server = server;
@@ -69,6 +86,7 @@ public final class ForgeWorldRegionProvider implements RegionProvider {
     public void invalidateCaches() {
         roadmapCache.clear();
         adminMapCache.clear();
+        createRailCache.clear();
     }
 
     @Override
@@ -79,6 +97,7 @@ public final class ForgeWorldRegionProvider implements RegionProvider {
         meta.put("liveOverlay", RoadSyncConfig.webExportIncludeLiveLoadedChunks());
         meta.put("exportLandscape", RoadSyncConfig.webExportLandscape());
         meta.put("exportRoads", RoadSyncConfig.webExportRoads());
+        meta.put("exportCreateRails", RoadSyncConfig.webExportCreateRails());
         meta.put("exportDivisions", RoadSyncConfig.webExportDivisions());
         meta.put("boundsEnabled", RoadSyncConfig.webExportBoundsEnabled());
         return meta;
@@ -107,14 +126,29 @@ public final class ForgeWorldRegionProvider implements RegionProvider {
                 continue;
             }
             RoadNetwork net = parseFilteredNetwork(dimId, roadSnapshots.get(dimId), bounds);
-            int regionCount = landscapeEnabled ? listRegionsInternal(dimId, net).size() : 0;
+            CreateRailExport rails = roadsEnabled ? readCreateRailExport(dimId) : CreateRailExport.EMPTY;
+            List<RoadMapSnapshot.ReadOnlyLayer> filteredRailLayers = MapExportPayloadBuilder.filterReadOnlyLayersByBounds(
+                rails.layers(), bounds);
+            int railSegments = 0;
+            List<RoadSegment> railSegList = new ArrayList<>();
+            for (RoadMapSnapshot.ReadOnlyLayer layer : filteredRailLayers) {
+                railSegments += layer.segments().size();
+                railSegList.addAll(layer.segments());
+            }
+
+            int regionCount = landscapeEnabled ? listRegionsInternal(dimId, net, railSegList).size() : 0;
             int nodes = roadsEnabled && net != null ? net.nodeCount() : 0;
-            int segments = roadsEnabled && net != null ? net.segmentCount() : 0;
-            int places = net != null ? MapExportPayloadBuilder.extractPoiPlaces(net).size() : 0;
+            int segments = (roadsEnabled && net != null ? net.segmentCount() : 0) + (roadsEnabled ? railSegments : 0);
+            int places = MapExportPayloadBuilder.mergeExternalStations(
+                net != null ? net : new RoadNetwork(),
+                net != null ? MapExportPayloadBuilder.extractPoiPlaces(net) : List.of(),
+                rails.stations(),
+                bounds
+            ).size();
             int divisions = divisionsEnabled && net != null ? net.divisionCount() : 0;
 
             boolean hasTerrain = landscapeEnabled && regionCount > 0;
-            boolean hasRoadmap = roadsEnabled && (resolveLevel(dimId) != null || roadSnapshots.containsKey(dimId));
+            boolean hasRoadmap = roadsEnabled && (resolveLevel(dimId) != null || roadSnapshots.containsKey(dimId) || railSegments > 0);
             boolean hasDivisions = divisionsEnabled && (resolveLevel(dimId) != null || roadSnapshots.containsKey(dimId));
 
             result.add(new DimensionInfo(
@@ -146,10 +180,17 @@ public final class ForgeWorldRegionProvider implements RegionProvider {
         RoadNetwork net = RoadSyncConfig.webExportOnlyRegionsNearRoads()
             ? parseFilteredNetwork(canonicalDim, RoadSyncServer.snapshotRoadsForExport().get(canonicalDim), currentBounds())
             : null;
-        return listRegionsInternal(canonicalDim, net);
+        List<RoadSegment> railSegs = RoadSyncConfig.webExportOnlyRegionsNearRoads()
+            ? readCreateRailExport(canonicalDim).segments()
+            : List.of();
+        return listRegionsInternal(canonicalDim, net, railSegs);
     }
 
-    private List<RegionSummary> listRegionsInternal(String canonicalDim, RoadNetwork roadNetForFilter) throws IOException {
+    private List<RegionSummary> listRegionsInternal(
+        String canonicalDim,
+        RoadNetwork roadNetForFilter,
+        List<RoadSegment> extraSegments
+    ) throws IOException {
         Path regionDir = resolveRegionDir(canonicalDim);
         if (regionDir == null || !Files.isDirectory(regionDir)) {
             return List.of();
@@ -160,6 +201,7 @@ public final class ForgeWorldRegionProvider implements RegionProvider {
         Set<String> allowedNearRoads = RoadSyncConfig.webExportOnlyRegionsNearRoads()
             ? MapExportPayloadBuilder.regionsNearNetwork(
                 roadNetForFilter != null ? roadNetForFilter : new RoadNetwork(),
+                extraSegments,
                 RoadSyncConfig.webExportRoadTilePaddingRegions())
             : null;
 
@@ -206,6 +248,7 @@ public final class ForgeWorldRegionProvider implements RegionProvider {
                 bounds);
             allowedNearRoads = MapExportPayloadBuilder.regionsNearNetwork(
                 net != null ? net : new RoadNetwork(),
+                readCreateRailExport(canonicalDim).segments(),
                 RoadSyncConfig.webExportRoadTilePaddingRegions());
         }
         if (!isRegionPermitted(rx, rz, RoadSyncConfig.webExportMaxTileRadiusRegions(), bounds, allowedNearRoads)) {
@@ -258,11 +301,14 @@ public final class ForgeWorldRegionProvider implements RegionProvider {
         }
 
         boolean effectiveDivs = includeDivisions && RoadSyncConfig.webExportDivisions();
+        boolean exportCreateRails = RoadSyncConfig.webExportCreateRails();
         ExportBounds bounds = currentBounds();
+        CreateRailExport rails = exportCreateRails ? readCreateRailExport(canonicalDim) : CreateRailExport.EMPTY;
         String dataSha = roadData != null ? roadData.sha256() : "empty";
         String boundsSig = bounds != null ? bounds.signature() : "unbounded";
         String cacheKey = canonicalDim + "|divs=" + effectiveDivs;
-        String sig = dataSha + "|" + boundsSig + "|" + effectiveDivs;
+        String sig = dataSha + "|" + boundsSig + "|" + effectiveDivs
+            + "|rails=" + exportCreateRails + ":" + rails.version() + ":" + rails.segments().size() + ":" + rails.stations().size();
 
         MemoizedJson cached = roadmapCache.get(cacheKey);
         if (cached != null && cached.keySignature.equals(sig)) {
@@ -276,10 +322,37 @@ public final class ForgeWorldRegionProvider implements RegionProvider {
             parsed,
             effectiveDivs,
             bounds,
-            System.currentTimeMillis()
+            System.currentTimeMillis(),
+            rails.layers(),
+            rails.stations()
         );
         roadmapCache.put(cacheKey, new MemoizedJson(sig, snapshot));
         return snapshot;
+    }
+
+    private CreateRailExport readCreateRailExport(String canonicalDim) {
+        if (!RoadSyncConfig.webExportCreateRails() || !ServerCreateTrackGraph.available()) {
+            return CreateRailExport.EMPTY;
+        }
+        int currentVersion = ServerCreateTrackGraph.version();
+        CreateRailExport cached = createRailCache.get(canonicalDim);
+        if (cached != null && cached.version() == currentVersion) {
+            return cached;
+        }
+        ServerCreateTrackGraph.Snapshot snapshot = ServerCreateTrackGraph.readOnServerThread(server, canonicalDim);
+        List<RoadSegment> railSegments = ServerCreateTrackGraph.toRailSegments(snapshot);
+        List<MapExportPayloadBuilder.ExternalStation> stations = new ArrayList<>(snapshot.stations().size());
+        for (ServerCreateTrackGraph.Station st : snapshot.stations()) {
+            stations.add(new MapExportPayloadBuilder.ExternalStation(
+                st.x(), st.y(), st.z(), st.name(), "create_station"));
+        }
+        CreateRailExport built = new CreateRailExport(
+            snapshot.version(),
+            List.copyOf(railSegments),
+            List.copyOf(stations)
+        );
+        createRailCache.put(canonicalDim, built);
+        return built;
     }
 
     @Override
@@ -542,7 +615,8 @@ public final class ForgeWorldRegionProvider implements RegionProvider {
         if (data == null) {
             return null;
         }
-        return MapExportPayloadBuilder.filterNetworkByBounds(parseRawNetwork(data), bounds);
+        return MapExportPayloadBuilder.filterNetworkByBounds(
+            MapExportPayloadBuilder.sanitizeNetworkForExport(parseRawNetwork(data)), bounds);
     }
 
     public String canonicalizeDimensionId(String dimensionId) {

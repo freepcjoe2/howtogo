@@ -32,6 +32,7 @@ public final class RoadSyncConfig {
     private static final ForgeConfigSpec.ConfigValue<List<? extends String>> WEB_EXPORT_DIMENSIONS;
     private static final ForgeConfigSpec.BooleanValue WEB_EXPORT_LANDSCAPE;
     private static final ForgeConfigSpec.BooleanValue WEB_EXPORT_ROADS;
+    private static final ForgeConfigSpec.BooleanValue WEB_EXPORT_CREATE_RAILS;
     private static final ForgeConfigSpec.BooleanValue WEB_EXPORT_DIVISIONS;
     private static final ForgeConfigSpec.IntValue WEB_EXPORT_MAX_TILE_RADIUS_REGIONS;
     private static final ForgeConfigSpec.BooleanValue WEB_EXPORT_BOUNDS_ENABLED;
@@ -42,6 +43,10 @@ public final class RoadSyncConfig {
     private static final ForgeConfigSpec.BooleanValue WEB_EXPORT_ONLY_REGIONS_NEAR_ROADS;
     private static final ForgeConfigSpec.IntValue WEB_EXPORT_ROAD_TILE_PADDING_REGIONS;
     private static final ForgeConfigSpec.IntValue WEB_EXPORT_COMMAND_PERMISSION_LEVEL;
+    private static final ForgeConfigSpec.ConfigValue<String> WEB_APP_URL;
+    private static final ForgeConfigSpec.BooleanValue CHAT_BRIDGE_ENABLED;
+    private static final ForgeConfigSpec.IntValue CHAT_OUTBOX_POLL_INTERVAL_SECONDS;
+    private static final ForgeConfigSpec.BooleanValue CHAT_BRIDGE_SYSTEM_EVENTS;
 
     static {
         ForgeConfigSpec.Builder builder = new ForgeConfigSpec.Builder();
@@ -118,6 +123,10 @@ public final class RoadSyncConfig {
                 .comment("Whether to expose RoadMapSnapshot v3 JSON endpoints (/api/v1/roadmap, /api/v1/roads).")
                 .define("export_roads", true);
 
+        WEB_EXPORT_CREATE_RAILS = builder
+                .comment("Whether to include Create / Steam 'n' Rails tracks and train stations from Create's server railway graph in /api/v1/roadmap when Create is installed.")
+                .define("export_create_rails", true);
+
         WEB_EXPORT_DIVISIONS = builder
                 .comment("Whether to expose Administration Map endpoints (/api/v1/admin-map, /api/v1/divisions) and include divisions in roadmap responses.")
                 .define("export_divisions", true);
@@ -157,6 +166,22 @@ public final class RoadSyncConfig {
         WEB_EXPORT_COMMAND_PERMISSION_LEVEL = builder
                 .comment("Minimum OP permission level required to run /htgexport and /tfghelper.")
                 .defineInRange("command_permission_level", 2, 0, 4);
+
+        WEB_APP_URL = builder
+                .comment("Base URL of the TFG Online web app for outbound /ign-verify and live chat bridge requests, e.g. \"https://tfg-online.joe-univer.se\" (no trailing slash; blank disables outbound requests; overridden by TFG_HELPER_WEB_URL or TFG_ONLINE_URL).")
+                .define("web_app_url", "");
+
+        CHAT_BRIDGE_ENABLED = builder
+                .comment("Whether to enable two-way live server chat bridging (in-game chat ingest and inbound web chat broadcast; overridden by TFG_HELPER_CHAT_BRIDGE_ENABLED).")
+                .define("chat_bridge_enabled", true);
+
+        CHAT_OUTBOX_POLL_INTERVAL_SECONDS = builder
+                .comment("Fallback polling interval in seconds for missed TFG Online -> Minecraft chat messages via /api/v1/server/chat/outbox (0 disables polling; overridden by TFG_HELPER_CHAT_OUTBOX_POLL_SECONDS).")
+                .defineInRange("chat_outbox_poll_interval_seconds", 5, 0, 300);
+
+        CHAT_BRIDGE_SYSTEM_EVENTS = builder
+                .comment("Whether to forward player join, leave, and death system events to TFG Online chat in addition to player chat (overridden by TFG_HELPER_CHAT_BRIDGE_SYSTEM_EVENTS).")
+                .define("chat_bridge_system_events", true);
 
         builder.pop();
         SPEC = builder.build();
@@ -283,6 +308,10 @@ public final class RoadSyncConfig {
         return !SPEC.isLoaded() || WEB_EXPORT_ROADS.get();
     }
 
+    public static boolean webExportCreateRails() {
+        return !SPEC.isLoaded() || WEB_EXPORT_CREATE_RAILS.get();
+    }
+
     public static boolean webExportDivisions() {
         return !SPEC.isLoaded() || WEB_EXPORT_DIVISIONS.get();
     }
@@ -321,5 +350,57 @@ public final class RoadSyncConfig {
 
     public static int webExportCommandPermissionLevel() {
         return SPEC.isLoaded() ? WEB_EXPORT_COMMAND_PERMISSION_LEVEL.get() : 2;
+    }
+
+    public static String webAppUrl() {
+        String envUrl = System.getenv("TFG_HELPER_WEB_URL");
+        if (envUrl == null || envUrl.isBlank()) {
+            envUrl = System.getenv("TFG_ONLINE_URL");
+        }
+        String raw = (envUrl != null && !envUrl.isBlank())
+                ? envUrl
+                : (SPEC.isLoaded() ? WEB_APP_URL.get() : "");
+        return normalizeBaseUrl(raw);
+    }
+
+    public static boolean chatBridgeEnabled() {
+        String envVal = System.getenv("TFG_HELPER_CHAT_BRIDGE_ENABLED");
+        if (envVal != null && !envVal.isBlank()) {
+            return Boolean.parseBoolean(envVal.trim());
+        }
+        return !SPEC.isLoaded() || CHAT_BRIDGE_ENABLED.get();
+    }
+
+    public static int chatOutboxPollIntervalSeconds() {
+        String envVal = System.getenv("TFG_HELPER_CHAT_OUTBOX_POLL_SECONDS");
+        if (envVal != null && !envVal.isBlank()) {
+            try {
+                int parsed = Integer.parseInt(envVal.trim());
+                if (parsed >= 0 && parsed <= 300) {
+                    return parsed;
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return SPEC.isLoaded() ? CHAT_OUTBOX_POLL_INTERVAL_SECONDS.get() : 5;
+    }
+
+    public static boolean chatBridgeSystemEvents() {
+        String envVal = System.getenv("TFG_HELPER_CHAT_BRIDGE_SYSTEM_EVENTS");
+        if (envVal != null && !envVal.isBlank()) {
+            return Boolean.parseBoolean(envVal.trim());
+        }
+        return !SPEC.isLoaded() || CHAT_BRIDGE_SYSTEM_EVENTS.get();
+    }
+
+    private static String normalizeBaseUrl(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String trimmed = raw.trim();
+        while (trimmed.endsWith("/")) {
+            trimmed = trimmed.substring(0, trimmed.length() - 1).trim();
+        }
+        return trimmed;
     }
 }

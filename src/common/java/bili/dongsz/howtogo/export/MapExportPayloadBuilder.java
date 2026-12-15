@@ -5,7 +5,12 @@ import bili.dongsz.howtogo.export.tfg.TfgtFormat;
 import bili.dongsz.howtogo.place.AddressFormatMode;
 import bili.dongsz.howtogo.place.AdminDivision;
 import bili.dongsz.howtogo.place.AdminDivisionEditor;
+import bili.dongsz.howtogo.place.PlaceKeys;
 import bili.dongsz.howtogo.place.ResolvedPlaceAddress;
+import bili.dongsz.howtogo.road.PlaceKind;
+import bili.dongsz.howtogo.road.RoadChains;
+import bili.dongsz.howtogo.road.RoadClass;
+import bili.dongsz.howtogo.road.RoadCurve;
 import bili.dongsz.howtogo.road.RoadNetwork;
 import bili.dongsz.howtogo.road.RoadNode;
 import bili.dongsz.howtogo.road.RoadSegment;
@@ -17,6 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -25,6 +31,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -36,9 +43,380 @@ public final class MapExportPayloadBuilder {
 
     public static final int ADMIN_MAP_FORMAT_VERSION = 1;
 
+    private static final double MIN_SEGMENT_LENGTH = 1e-6;
+    private static final double COLLINEAR_COS_THRESHOLD = Math.cos(Math.toRadians(20.0));
+    private static final double STATION_DEDUPE_DISTANCE_SQ = 8.0 * 8.0;
+    private static final int MAX_NAME_PROPAGATION_PASSES = 64;
+
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
 
+    /**
+     * External read-only transit station (for example a Create {@code GlobalStation}) merged into
+     * roadmap {@code places[]} when no manual HowToGo station POI already occupies the spot.
+     */
+    public record ExternalStation(int x, int y, int z, String name, String source) {
+    }
+
     private MapExportPayloadBuilder() {
+    }
+
+    /**
+     * Produces a clean, export-ready deep copy of {@code source}:
+     * <ol>
+     *   <li>Collapses degenerate zero-length segments (remapping coincident endpoint nodes so graph
+     *       connectivity is preserved and stub segments of another road class do not pollute roads).</li>
+     *   <li>Prunes isolated non-POI nodes ({@code ENDPOINT}/{@code JUNCTION}) with zero connected
+     *       segments while keeping all {@code POI} landmarks intact, and reconciles non-POI node types.</li>
+     *   <li>Propagates road names from named segments to unnamed segments along unambiguous
+     *       {@link RoadChains} chains and straight collinear same-class/same-layer continuations
+     *       across grid intersections, without ever overwriting an explicit existing name.</li>
+     * </ol>
+     */
+    public static RoadNetwork sanitizeNetworkForExport(RoadNetwork source) {
+        if (source == null) {
+            return new RoadNetwork();
+        }
+
+        // 1. Identify zero-length segments and union-find coincident endpoints they bridge.
+        Map<Integer, RoadNode> sourceNodes = new HashMap<>();
+        for (RoadNode node : source.nodes()) {
+            sourceNodes.put(node.id(), node);
+        }
+        Map<Integer, Integer> parent = new HashMap<>();
+        for (RoadNode node : sourceNodes.values()) {
+            parent.put(node.id(), node.id());
+        }
+
+        List<RoadSegment> sortedSegments = new ArrayList<>(source.segments());
+        sortedSegments.sort(Comparator.comparingInt(RoadSegment::id));
+
+        for (RoadSegment seg : sortedSegments) {
+            if (!isDegenerateSegment(seg)) {
+                continue;
+            }
+            int fromId = seg.fromNode();
+            int toId = seg.toNode();
+            if (fromId != RoadSegment.NO_NODE && toId != RoadSegment.NO_NODE && fromId != toId) {
+                RoadNode a = sourceNodes.get(fromId);
+                RoadNode b = sourceNodes.get(toId);
+                if (a != null && b != null && a.x() == b.x() && a.z() == b.z()) {
+                    unionNodes(parent, sourceNodes, fromId, toId);
+                }
+            }
+        }
+
+        // 2. Copy non-degenerate segments with remapped endpoints and track node degrees.
+        RoadNetwork clean = new RoadNetwork();
+        Map<Integer, Integer> nodeDegree = new HashMap<>();
+        for (RoadSegment seg : sortedSegments) {
+            if (isDegenerateSegment(seg)) {
+                continue;
+            }
+            RoadSegment copy = seg.copy();
+            int fromId = copy.fromNode();
+            if (fromId != RoadSegment.NO_NODE && parent.containsKey(fromId)) {
+                fromId = findRoot(parent, fromId);
+                copy.setFromNode(fromId);
+            }
+            int toId = copy.toNode();
+            if (toId != RoadSegment.NO_NODE && parent.containsKey(toId)) {
+                toId = findRoot(parent, toId);
+                copy.setToNode(toId);
+            }
+            clean.putSegment(copy);
+            if (fromId != RoadSegment.NO_NODE) {
+                nodeDegree.merge(fromId, 1, Integer::sum);
+            }
+            if (toId != RoadSegment.NO_NODE) {
+                nodeDegree.merge(toId, 1, Integer::sum);
+            }
+        }
+
+        // 3. Copy surviving nodes: keep all POIs and only non-POI nodes attached to at least one segment.
+        List<RoadNode> sortedNodes = new ArrayList<>(sourceNodes.values());
+        sortedNodes.sort(Comparator.comparingInt(RoadNode::id));
+        for (RoadNode node : sortedNodes) {
+            if (node.type() == RoadNode.Type.POI) {
+                clean.putNode(node.copy());
+                continue;
+            }
+            if (findRoot(parent, node.id()) != node.id()) {
+                continue;
+            }
+            int deg = nodeDegree.getOrDefault(node.id(), 0);
+            if (deg <= 0) {
+                continue;
+            }
+            RoadNode copy = node.copy();
+            copy.setType(deg >= 3 ? RoadNode.Type.JUNCTION : RoadNode.Type.ENDPOINT);
+            clean.putNode(copy);
+        }
+
+        for (AdminDivision div : source.divisions()) {
+            if (div != null) {
+                clean.putDivision(div.copy());
+            }
+        }
+
+        // 4. Propagate road names along degree-2 chains and unambiguous straight grid continuations.
+        propagateRoadNames(clean);
+        return clean;
+    }
+
+    private static boolean isDegenerateSegment(RoadSegment seg) {
+        return seg == null || seg.vertexCount() < 2 || seg.length() < MIN_SEGMENT_LENGTH;
+    }
+
+    private static int findRoot(Map<Integer, Integer> parent, int id) {
+        int cur = id;
+        while (parent.containsKey(cur) && parent.get(cur) != cur) {
+            cur = parent.get(cur);
+        }
+        int walk = id;
+        while (parent.containsKey(walk) && parent.get(walk) != cur) {
+            int next = parent.get(walk);
+            parent.put(walk, cur);
+            walk = next;
+        }
+        return cur;
+    }
+
+    private static void unionNodes(Map<Integer, Integer> parent, Map<Integer, RoadNode> nodes, int a, int b) {
+        int ra = findRoot(parent, a);
+        int rb = findRoot(parent, b);
+        if (ra == rb) {
+            return;
+        }
+        RoadNode na = nodes.get(ra);
+        RoadNode nb = nodes.get(rb);
+        int keep = chooseCanonicalNode(na, nb);
+        int drop = keep == ra ? rb : ra;
+        parent.put(drop, keep);
+    }
+
+    private static int chooseCanonicalNode(RoadNode a, RoadNode b) {
+        boolean aPoi = a.type() == RoadNode.Type.POI;
+        boolean bPoi = b.type() == RoadNode.Type.POI;
+        if (aPoi != bPoi) {
+            return aPoi ? a.id() : b.id();
+        }
+        boolean aNamed = a.name() != null && !a.name().isBlank();
+        boolean bNamed = b.name() != null && !b.name().isBlank();
+        if (aNamed != bNamed) {
+            return aNamed ? a.id() : b.id();
+        }
+        return Math.min(a.id(), b.id());
+    }
+
+    /**
+     * Fills missing segment names along (a) same-class degree-2 {@link RoadChains} chains and
+     * (b) unambiguous straight collinear same-class/same-layer continuations across intersections.
+     * Existing explicit segment names are never overwritten, and conflicting candidates at opposite
+     * ends are left unnamed rather than guessed.
+     */
+    private static void propagateRoadNames(RoadNetwork network) {
+        List<RoadSegment> orderedSegments = new ArrayList<>(network.segments());
+        orderedSegments.sort(Comparator.comparingInt(RoadSegment::id));
+        if (orderedSegments.isEmpty()) {
+            return;
+        }
+
+        Map<Integer, List<RoadSegment>> incident = new HashMap<>();
+        for (RoadSegment seg : orderedSegments) {
+            if (seg.fromNode() != RoadSegment.NO_NODE) {
+                incident.computeIfAbsent(seg.fromNode(), k -> new ArrayList<>()).add(seg);
+            }
+            if (seg.toNode() != RoadSegment.NO_NODE && seg.toNode() != seg.fromNode()) {
+                incident.computeIfAbsent(seg.toNode(), k -> new ArrayList<>()).add(seg);
+            }
+        }
+
+        for (int pass = 0; pass < MAX_NAME_PROPAGATION_PASSES; pass++) {
+            boolean changed = false;
+
+            // Pass A: exact RoadChains chain propagation (mirrors in-game RoadChains.group).
+            Set<Integer> visitedChains = new HashSet<>();
+            for (RoadSegment seg : orderedSegments) {
+                if (!visitedChains.add(seg.id())) {
+                    continue;
+                }
+                List<Integer> chain = RoadChains.chainContaining(network, seg.id());
+                if (chain.size() < 2) {
+                    continue;
+                }
+                visitedChains.addAll(chain);
+
+                String singleName = null;
+                String singleKey = null;
+                boolean conflict = false;
+                boolean hasUnnamed = false;
+                for (int id : chain) {
+                    RoadSegment part = network.segment(id);
+                    if (part == null) {
+                        continue;
+                    }
+                    String partName = part.name();
+                    if (partName == null || partName.isBlank()) {
+                        hasUnnamed = true;
+                        continue;
+                    }
+                    String norm = normalizeNameKey(partName);
+                    if (singleKey == null) {
+                        singleKey = norm;
+                        singleName = partName.trim();
+                    } else if (!singleKey.equals(norm)) {
+                        conflict = true;
+                        break;
+                    }
+                }
+                if (!conflict && singleName != null && hasUnnamed) {
+                    for (int id : chain) {
+                        RoadSegment part = network.segment(id);
+                        if (part != null && (part.name() == null || part.name().isBlank())) {
+                            part.setName(singleName);
+                            changed = true;
+                        }
+                    }
+                }
+            }
+
+            // Pass B: synchronous wave of unambiguous straight collinear continuations across intersections.
+            Map<Integer, String> waveAssignments = new LinkedHashMap<>();
+            for (RoadSegment seg : orderedSegments) {
+                if (seg.name() != null && !seg.name().isBlank()) {
+                    continue;
+                }
+                String fromCand = uniqueCollinearNamedNeighbour(seg, seg.fromNode(), incident);
+                String toCand = uniqueCollinearNamedNeighbour(seg, seg.toNode(), incident);
+                if (fromCand != null && toCand != null) {
+                    if (normalizeNameKey(fromCand).equals(normalizeNameKey(toCand))) {
+                        waveAssignments.put(seg.id(), fromCand);
+                    }
+                } else if (fromCand != null) {
+                    waveAssignments.put(seg.id(), fromCand);
+                } else if (toCand != null) {
+                    waveAssignments.put(seg.id(), toCand);
+                }
+            }
+            for (Map.Entry<Integer, String> entry : waveAssignments.entrySet()) {
+                RoadSegment seg = network.segment(entry.getKey());
+                if (seg != null && (seg.name() == null || seg.name().isBlank())) {
+                    seg.setName(entry.getValue());
+                    changed = true;
+                }
+            }
+
+            if (!changed) {
+                break;
+            }
+        }
+    }
+
+    private static String uniqueCollinearNamedNeighbour(
+            RoadSegment target,
+            int nodeId,
+            Map<Integer, List<RoadSegment>> incident) {
+        if (nodeId == RoadSegment.NO_NODE) {
+            return null;
+        }
+        List<RoadSegment> neighbours = incident.get(nodeId);
+        if (neighbours == null || neighbours.size() < 2) {
+            return null;
+        }
+        double[] targetOut = unitDirectionLeaving(target, nodeId);
+        if (targetOut == null) {
+            return null;
+        }
+
+        RoadSegment bestMatch = null;
+        for (RoadSegment cand : neighbours) {
+            if (cand.id() == target.id()) {
+                continue;
+            }
+            if (cand.roadClass() != target.roadClass() || cand.layer() != target.layer()) {
+                continue;
+            }
+            // Respect explicit manual road splits when roadId is set on target.
+            if (target.roadId() != RoadSegment.NO_ROAD && cand.roadId() != target.roadId()) {
+                continue;
+            }
+            double[] candOut = unitDirectionLeaving(cand, nodeId);
+            if (candOut == null) {
+                continue;
+            }
+            // Straight-through at nodeId means cand enters opposite to target's outgoing direction.
+            double straightCos = -(candOut[0] * targetOut[0] + candOut[1] * targetOut[1]);
+            if (straightCos >= COLLINEAR_COS_THRESHOLD) {
+                if (bestMatch != null) {
+                    // Ambiguous: multiple collinear candidates at this intersection.
+                    return null;
+                }
+                bestMatch = cand;
+            }
+        }
+
+        if (bestMatch == null || bestMatch.name() == null || bestMatch.name().isBlank()) {
+            return null;
+        }
+
+        // Verify symmetry: target must also be the unique collinear continuation of bestMatch at nodeId.
+        double[] matchOut = unitDirectionLeaving(bestMatch, nodeId);
+        if (matchOut == null) {
+            return null;
+        }
+        for (RoadSegment other : neighbours) {
+            if (other.id() == bestMatch.id() || other.id() == target.id()) {
+                continue;
+            }
+            if (other.roadClass() != bestMatch.roadClass() || other.layer() != bestMatch.layer()) {
+                continue;
+            }
+            double[] otherOut = unitDirectionLeaving(other, nodeId);
+            if (otherOut == null) {
+                continue;
+            }
+            double cos = -(matchOut[0] * otherOut[0] + matchOut[1] * otherOut[1]);
+            if (cos >= COLLINEAR_COS_THRESHOLD) {
+                return null;
+            }
+        }
+
+        return bestMatch.name().trim();
+    }
+
+    private static double[] unitDirectionLeaving(RoadSegment seg, int nodeId) {
+        int n = seg.vertexCount();
+        if (n < 2) {
+            return null;
+        }
+        if (seg.fromNode() == nodeId) {
+            int x0 = seg.x(0);
+            int z0 = seg.z(0);
+            for (int i = 1; i < n; i++) {
+                double dx = seg.x(i) - x0;
+                double dz = seg.z(i) - z0;
+                double len = Math.hypot(dx, dz);
+                if (len >= MIN_SEGMENT_LENGTH) {
+                    return new double[]{dx / len, dz / len};
+                }
+            }
+        } else if (seg.toNode() == nodeId) {
+            int x0 = seg.x(n - 1);
+            int z0 = seg.z(n - 1);
+            for (int i = n - 2; i >= 0; i--) {
+                double dx = seg.x(i) - x0;
+                double dz = seg.z(i) - z0;
+                double len = Math.hypot(dx, dz);
+                if (len >= MIN_SEGMENT_LENGTH) {
+                    return new double[]{dx / len, dz / len};
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String normalizeNameKey(String name) {
+        return name.trim().toLowerCase(Locale.ROOT).replace(".", "").replaceAll("\\s+", " ");
     }
 
     /**
@@ -121,40 +499,111 @@ public final class MapExportPayloadBuilder {
     }
 
     /**
+     * Filters read-only layers (such as Create railway segments) by bounds and removes degenerate
+     * zero-length segments.
+     */
+    public static List<RoadMapSnapshot.ReadOnlyLayer> filterReadOnlyLayersByBounds(
+            List<RoadMapSnapshot.ReadOnlyLayer> layers,
+            ExportBounds bounds) {
+        if (layers == null || layers.isEmpty()) {
+            return List.of();
+        }
+        List<RoadMapSnapshot.ReadOnlyLayer> out = new ArrayList<>(layers.size());
+        for (RoadMapSnapshot.ReadOnlyLayer layer : layers) {
+            if (layer == null || layer.segments() == null || layer.segments().isEmpty()) {
+                continue;
+            }
+            List<RoadSegment> kept = new ArrayList<>();
+            for (RoadSegment seg : layer.segments()) {
+                if (isDegenerateSegment(seg)) {
+                    continue;
+                }
+                if (bounds != null && !segmentIntersectsBounds(seg, bounds)) {
+                    continue;
+                }
+                kept.add(seg.copy());
+            }
+            if (!kept.isEmpty()) {
+                out.add(new RoadMapSnapshot.ReadOnlyLayer(layer.source(), kept));
+            }
+        }
+        return out;
+    }
+
+    private static boolean segmentIntersectsBounds(RoadSegment seg, ExportBounds bounds) {
+        int n = seg.vertexCount();
+        for (int i = 0; i < n; i++) {
+            if (bounds.contains(seg.x(i), seg.z(i))) {
+                return true;
+            }
+        }
+        RoadCurve curve = seg.curve();
+        if (curve != null) {
+            for (int i = 0; i < curve.size(); i++) {
+                if (bounds.contains((int) Math.round(curve.x(i)), (int) Math.round(curve.z(i)))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
      * Collects "rx,rz" 512x512 region keys touched by any node, segment, or division in network,
      * expanded by paddingRegions in both X and Z.
      */
     public static Set<String> regionsNearNetwork(RoadNetwork network, int paddingRegions) {
-        if (network == null) {
-            return Set.of();
-        }
+        return regionsNearNetwork(network, List.of(), paddingRegions);
+    }
+
+    /**
+     * Collects "rx,rz" 512x512 region keys touched by any node, segment, division in network, or
+     * extra read-only segment (such as Create rails), expanded by paddingRegions in both X and Z.
+     */
+    public static Set<String> regionsNearNetwork(
+            RoadNetwork network,
+            Collection<RoadSegment> extraSegments,
+            int paddingRegions) {
         int pad = Math.max(0, paddingRegions);
         Set<String> allowed = new HashSet<>();
-        for (RoadNode node : network.nodes()) {
-            addRegionWithPadding(allowed, node.x(), node.z(), pad);
-        }
-        for (RoadSegment seg : network.segments()) {
-            int n = seg.vertexCount();
-            for (int i = 0; i < n; i++) {
-                addRegionWithPadding(allowed, seg.x(i), seg.z(i), pad);
+        if (network != null) {
+            for (RoadNode node : network.nodes()) {
+                addRegionWithPadding(allowed, node.x(), node.z(), pad);
+            }
+            for (RoadSegment seg : network.segments()) {
+                int n = seg.vertexCount();
+                for (int i = 0; i < n; i++) {
+                    addRegionWithPadding(allowed, seg.x(i), seg.z(i), pad);
+                }
+            }
+            for (AdminDivision div : network.divisions()) {
+                if (div.hasChunks()) {
+                    for (long key : div.chunks()) {
+                        int wx = AdminDivision.chunkX(key) * 16;
+                        int wz = AdminDivision.chunkZ(key) * 16;
+                        addRegionWithPadding(allowed, wx, wz, pad);
+                    }
+                } else if (div.hasArea()) {
+                    int loRx = Math.floorDiv(div.minX(), TfgtFormat.REGION_BLOCKS) - pad;
+                    int hiRx = Math.floorDiv(div.maxX(), TfgtFormat.REGION_BLOCKS) + pad;
+                    int loRz = Math.floorDiv(div.minZ(), TfgtFormat.REGION_BLOCKS) - pad;
+                    int hiRz = Math.floorDiv(div.maxZ(), TfgtFormat.REGION_BLOCKS) + pad;
+                    for (int rx = loRx; rx <= hiRx; rx++) {
+                        for (int rz = loRz; rz <= hiRz; rz++) {
+                            allowed.add(regionKey(rx, rz));
+                        }
+                    }
+                }
             }
         }
-        for (AdminDivision div : network.divisions()) {
-            if (div.hasChunks()) {
-                for (long key : div.chunks()) {
-                    int wx = AdminDivision.chunkX(key) * 16;
-                    int wz = AdminDivision.chunkZ(key) * 16;
-                    addRegionWithPadding(allowed, wx, wz, pad);
+        if (extraSegments != null) {
+            for (RoadSegment seg : extraSegments) {
+                if (seg == null) {
+                    continue;
                 }
-            } else if (div.hasArea()) {
-                int loRx = Math.floorDiv(div.minX(), TfgtFormat.REGION_BLOCKS) - pad;
-                int hiRx = Math.floorDiv(div.maxX(), TfgtFormat.REGION_BLOCKS) + pad;
-                int loRz = Math.floorDiv(div.minZ(), TfgtFormat.REGION_BLOCKS) - pad;
-                int hiRz = Math.floorDiv(div.maxZ(), TfgtFormat.REGION_BLOCKS) + pad;
-                for (int rx = loRx; rx <= hiRx; rx++) {
-                    for (int rz = loRz; rz <= hiRz; rz++) {
-                        allowed.add(regionKey(rx, rz));
-                    }
+                int n = seg.vertexCount();
+                for (int i = 0; i < n; i++) {
+                    addRegionWithPadding(allowed, seg.x(i), seg.z(i), pad);
                 }
             }
         }
@@ -218,6 +667,79 @@ public final class MapExportPayloadBuilder {
     }
 
     /**
+     * Merges external transit stations (e.g. Create train stations) into {@code basePlaces},
+     * clipping by {@code bounds} and skipping any station within 8 blocks horizontally of an
+     * already-present {@code STATION} POI to prevent duplicate map pins.
+     */
+    public static List<RoadMapSnapshot.Place> mergeExternalStations(
+            RoadNetwork network,
+            List<RoadMapSnapshot.Place> basePlaces,
+            List<ExternalStation> externalStations,
+            ExportBounds bounds) {
+        List<RoadMapSnapshot.Place> merged = new ArrayList<>(basePlaces == null ? List.of() : basePlaces);
+        if (externalStations == null || externalStations.isEmpty()) {
+            return merged;
+        }
+        for (ExternalStation st : externalStations) {
+            if (st == null) {
+                continue;
+            }
+            if (bounds != null && !bounds.contains(st.x(), st.z())) {
+                continue;
+            }
+            boolean duplicate = false;
+            for (RoadMapSnapshot.Place existing : merged) {
+                if (PlaceKind.STATION.name().equalsIgnoreCase(existing.kind())) {
+                    double dx = existing.x() - st.x();
+                    double dz = existing.z() - st.z();
+                    if (dx * dx + dz * dz <= STATION_DEDUPE_DISTANCE_SQ) {
+                        duplicate = true;
+                        break;
+                    }
+                }
+            }
+            if (duplicate) {
+                continue;
+            }
+            String stationName = st.name() != null && !st.name().isBlank()
+                    ? st.name().trim()
+                    : "Station (" + st.x() + ", " + st.z() + ")";
+            String sourceId = st.source() != null && !st.source().isBlank()
+                    ? st.source().trim()
+                    : "create_station";
+            ResolvedPlaceAddress resolved = ResolvedPlaceAddress.resolve(
+                    network, st.x(), st.z(), 32.0, null, null);
+            RoadMapSnapshot.Address snapshotAddr = resolved.hasStructuredFields()
+                    ? new RoadMapSnapshot.Address(
+                            resolved.streetNumber(),
+                            resolved.street(),
+                            resolved.district(),
+                            resolved.city(),
+                            resolved.province(),
+                            resolved.region(),
+                            resolved.format(AddressFormatMode.WESTERN_COMMA, false),
+                            resolved.format(AddressFormatMode.EASTERN_HIERARCHY, true))
+                    : null;
+            merged.add(new RoadMapSnapshot.Place(
+                    "create:" + PlaceKeys.createStationId(st.x(), st.z()),
+                    stationName,
+                    st.x(),
+                    st.y(),
+                    st.z(),
+                    PlaceKind.STATION.name(),
+                    sourceId,
+                    List.of(),
+                    false,
+                    "",
+                    false,
+                    snapshotAddr));
+        }
+        merged.sort(Comparator.comparing(RoadMapSnapshot.Place::name)
+                .thenComparing(RoadMapSnapshot.Place::id));
+        return merged;
+    }
+
+    /**
      * Builds the Roadmap JSON payload (RoadMapSnapshot schema v3) plus a timestamp-independent
      * SHA-256 contentHash for stable HTTP ETags.
      */
@@ -228,10 +750,30 @@ public final class MapExportPayloadBuilder {
             boolean includeDivisions,
             ExportBounds bounds,
             long generatedAtMs) {
+        return buildRoadmap(worldName, dimensionId, source, includeDivisions, bounds,
+                generatedAtMs, List.of(), List.of());
+    }
 
-        RoadNetwork working = source == null ? new RoadNetwork() : source;
-        RoadNetwork filtered = filterNetworkByBounds(working, bounds);
-        List<RoadMapSnapshot.Place> poiPlaces = extractPoiPlaces(filtered);
+    /**
+     * Builds the Roadmap JSON payload (RoadMapSnapshot schema v3) including optional read-only
+     * layers (such as Create railways) and external stations (such as Create train stations),
+     * sanitized and clipped consistently by {@code bounds}.
+     */
+    public static RegionProvider.JsonSnapshot buildRoadmap(
+            String worldName,
+            String dimensionId,
+            RoadNetwork source,
+            boolean includeDivisions,
+            ExportBounds bounds,
+            long generatedAtMs,
+            List<RoadMapSnapshot.ReadOnlyLayer> readOnlyLayers,
+            List<ExternalStation> externalStations) {
+
+        RoadNetwork sanitized = sanitizeNetworkForExport(source == null ? new RoadNetwork() : source);
+        RoadNetwork filtered = filterNetworkByBounds(sanitized, bounds);
+        List<RoadMapSnapshot.ReadOnlyLayer> filteredLayers = filterReadOnlyLayersByBounds(readOnlyLayers, bounds);
+        List<RoadMapSnapshot.Place> poiPlaces = mergeExternalStations(
+                filtered, extractPoiPlaces(filtered), externalStations, bounds);
 
         RoadNetwork exportNet = filtered;
         if (!includeDivisions && filtered.divisionCount() > 0) {
@@ -250,7 +792,7 @@ public final class MapExportPayloadBuilder {
                 dimensionId,
                 exportNet,
                 Map.of(),
-                List.of(),
+                filteredLayers,
                 RoadMapSnapshot.DARK_THEME,
                 poiPlaces);
 
@@ -272,8 +814,8 @@ public final class MapExportPayloadBuilder {
             ExportBounds bounds,
             long generatedAtMs) {
 
-        RoadNetwork working = source == null ? new RoadNetwork() : source;
-        RoadNetwork filtered = filterNetworkByBounds(working, bounds);
+        RoadNetwork sanitized = sanitizeNetworkForExport(source == null ? new RoadNetwork() : source);
+        RoadNetwork filtered = filterNetworkByBounds(sanitized, bounds);
 
         List<AdminDivision> divisions = new ArrayList<>();
         Map<Integer, AdminDivision> byId = new HashMap<>();

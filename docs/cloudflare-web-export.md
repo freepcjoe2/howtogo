@@ -1,6 +1,6 @@
 # HowToGo Web Export HTTP API Reference (v1)
 
-> **Version:** **v0.4.3** (`0.4.3+1.20.1`)
+> **Version:** **v0.4.4** (`0.4.4+1.20.1`)
 >
 > **Unified Pull Architecture (`Histar4522/tfg-online/helper` Merged)** — Built on an embedded Java `HttpServer` inside Minecraft **1.20.1 Forge**, exposing **Terrain (`TFGT v3`)**, **Roadmap (`RoadMapSnapshot v3`)**, and **Administration Map (`admin-map v1`)** over a single HTTP pull API with Bearer authentication, CORS, `ETag`/`304 Not Modified`, disk + memory caching, live loaded-chunk overlay, and scheduled background snapshot pre-baking.
 
@@ -81,6 +81,7 @@ Edit **`config/howtogo-common.toml`** on the Minecraft server (under `[web_expor
   dimensions = []
   export_landscape = true
   export_roads = true
+  export_create_rails = true
   export_divisions = true
 
   # Optional partial-map filtering (applied consistently across Terrain, Roadmap & Admin Map)
@@ -202,6 +203,7 @@ All `:dim` path parameters and `?dim=` query parameters accept **short TFG alias
 | `liveOverlay` | `boolean` | Yes | Value of `web_export.include_live_loaded_chunks`. |
 | `exportLandscape` | `boolean` | Yes | Value of `web_export.export_landscape`. |
 | `exportRoads` | `boolean` | Yes | Value of `web_export.export_roads`. |
+| `exportCreateRails` | `boolean` | Yes | Value of `web_export.export_create_rails` (automatic Create / Steam 'n' Rails server railway & station export). |
 | `exportDivisions` | `boolean` | Yes | Value of `web_export.export_divisions`. |
 | `boundsEnabled` | `boolean` | Yes | Value of `web_export.bounds_enabled`. |
 | `capabilities` | `object` | Yes | `{ "terrain": boolean, "roadmap": boolean, "adminMap": boolean }` (mirrors the three `export_*` flags). |
@@ -410,9 +412,9 @@ All `:dim` path parameters and `?dim=` query parameters accept **short TFG alias
 | `theme` | `string` | Yes | Always `"dark"` on server exports (`"dark" \| "light"`). |
 | `bounds` | `object` | Yes | `{ minX: int, minZ: int, maxX: int, maxZ: int }` spanning all exported nodes, segment points, curves, places, and divisions. All four are `0` when `empty === true`. |
 | `classes` | `array` | Yes | Always all 7 `RoadClass` entries in enum order (see table below). |
-| `nodes` | `array` | Yes | Graph vertices `Node[]` (may be `[]`). When `bounds_enabled = true`, keeps all nodes belonging to kept segments plus any `POI` nodes inside `bounds`. |
-| `segments` | `array` | Yes | Road segments `Segment[]` (may be `[]`). |
-| `places` | `array` | Yes | POI landmarks `Place[]` extracted from `POI` nodes, sorted ascending by `(name, id)` (may be `[]`). |
+| `nodes` | `array` | Yes | Graph vertices `Node[]` (may be `[]`). Export sanitization prunes isolated non-POI `ENDPOINT`/`JUNCTION` nodes with zero connected segments while preserving all `POI` landmarks. When `bounds_enabled = true`, keeps all nodes belonging to kept segments plus any `POI` nodes inside `bounds`. |
+| `segments` | `array` | Yes | Road segments `Segment[]` (may be `[]`). Degenerate zero-length stubs are collapsed cleanly while preserving connectivity, missing names along degree-2 chains and unambiguous straight same-class/same-layer continuations are propagated, and when Create is installed with `export_create_rails = true`, server `TrackGraph` railways are folded in as `RAIL` segments with `source: "CREATE"` and smooth Bezier `curve` geometry. |
+| `places` | `array` | Yes | POI landmarks `Place[]` extracted from `POI` nodes plus deduplicated Create train stations (`source: "create_station"`, `kind: "STATION"`, skipped if within 8 blocks horizontally of an existing `STATION` POI), sorted ascending by `(name, id)` (may be `[]`). |
 | `divisions` | `array` | Yes | Administrative zones `Division[]` sorted ascending by `id`. Always `[]` when `includeDivisions=false` or `export_divisions=false`. |
 | `stats` | `object` | Yes | `{ nodes: int, segments: int, places: int, divisions: int, lengthBlocks: number, layers: int[] }`. `layers` is sorted ascending with unique integer storey layers. |
 

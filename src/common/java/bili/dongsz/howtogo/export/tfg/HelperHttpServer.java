@@ -2,11 +2,16 @@ package bili.dongsz.howtogo.export.tfg;
 
 import bili.dongsz.howtogo.export.MapExportPayloadBuilder;
 import bili.dongsz.howtogo.webmap.RoadMapSnapshot;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
 import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
@@ -36,6 +41,13 @@ import java.util.regex.Pattern;
  * with Bearer auth, CORS headers, ETag/304 conditional requests, disk snapshot caching, and periodic refresh.
  */
 public final class HelperHttpServer {
+    public static final int MAX_CHAT_BODY_BYTES = 16 * 1024;
+
+    @FunctionalInterface
+    public interface InboundChatHandler {
+        void onInboundChat(TfgChatModels.WebChatMessage message);
+    }
+
     private static final Pattern SAFE_DIM_PATTERN = Pattern.compile("^[a-zA-Z0-9_.:-]+$");
     private static final Pattern REGION_PATH_PATTERN =
         Pattern.compile("^/api/v1/regions/([^/]+)/(-?\\d+)/(-?\\d+)$");
@@ -58,6 +70,8 @@ public final class HelperHttpServer {
     private final ConcurrentHashMap<String, CacheEntry> cache = new ConcurrentHashMap<>();
     private final Object snapshotLock = new Object();
     private final long startedAtMs = System.currentTimeMillis();
+
+    private volatile InboundChatHandler inboundChatHandler;
 
     private HttpServer server;
     private ExecutorService executor;
@@ -167,6 +181,14 @@ public final class HelperHttpServer {
         return !authToken.isEmpty();
     }
 
+    public void setInboundChatHandler(InboundChatHandler handler) {
+        this.inboundChatHandler = handler;
+    }
+
+    public boolean hasInboundChatHandler() {
+        return this.inboundChatHandler != null;
+    }
+
     /**
      * Generates fresh compact TFGT v3 snapshots (and optional roadmap/admin-map JSON caches)
      * for all discovered regions in configured dimensions.
@@ -245,19 +267,34 @@ public final class HelperHttpServer {
                 exchange.sendResponseHeaders(204, -1);
                 return;
             }
-            boolean isHead = "HEAD".equalsIgnoreCase(method);
-            if (!"GET".equalsIgnoreCase(method) && !isHead) {
-                sendJson(exchange, 405, isHead,
-                    "{\"error\":{\"code\":\"METHOD_NOT_ALLOWED\",\"message\":\"Use GET or HEAD\"}}");
-                return;
-            }
-
             String path = exchange.getRequestURI().getRawPath();
             if (path == null) {
                 path = exchange.getRequestURI().getPath();
             }
             if (path.length() > 1 && path.endsWith("/")) {
                 path = path.substring(0, path.length() - 1);
+            }
+
+            if ("/api/v1/chat/send".equals(path)) {
+                if (!"POST".equalsIgnoreCase(method)) {
+                    sendJson(exchange, 405, "HEAD".equalsIgnoreCase(method),
+                        "{\"error\":{\"code\":\"METHOD_NOT_ALLOWED\",\"message\":\"Use POST\"}}");
+                    return;
+                }
+                if (!isAuthorized(exchange)) {
+                    sendJson(exchange, 401, false,
+                        "{\"error\":{\"code\":\"UNAUTHORIZED\",\"message\":\"Invalid Bearer token\"}}");
+                    return;
+                }
+                handleInboundChatSend(exchange);
+                return;
+            }
+
+            boolean isHead = "HEAD".equalsIgnoreCase(method);
+            if (!"GET".equalsIgnoreCase(method) && !isHead) {
+                sendJson(exchange, 405, isHead,
+                    "{\"error\":{\"code\":\"METHOD_NOT_ALLOWED\",\"message\":\"Use GET or HEAD\"}}");
+                return;
             }
 
             if ("/health".equals(path)) {
@@ -406,8 +443,69 @@ public final class HelperHttpServer {
         }
         sb.append(",\"capabilities\":{\"terrain\":").append(terrainCap)
           .append(",\"roadmap\":").append(roadmapCap)
-          .append(",\"adminMap\":").append(adminCap).append("}}");
+          .append(",\"adminMap\":").append(adminCap)
+          .append(",\"chatBridge\":").append(inboundChatHandler != null).append("}}");
         sendJson(exchange, 200, isHead, sb.toString());
+    }
+
+    private void handleInboundChatSend(HttpExchange exchange) throws IOException {
+        InboundChatHandler handler = this.inboundChatHandler;
+        if (handler == null) {
+            sendJson(exchange, 503, false,
+                "{\"error\":{\"code\":\"CHAT_BRIDGE_DISABLED\",\"message\":\"Chat bridge is disabled on this server\"}}");
+            return;
+        }
+
+        byte[] bodyBytes = readLimitedBody(exchange.getRequestBody(), MAX_CHAT_BODY_BYTES);
+        if (bodyBytes == null) {
+            sendJson(exchange, 413, false,
+                "{\"error\":{\"code\":\"PAYLOAD_TOO_LARGE\",\"message\":\"Request body exceeds 16 KiB limit\"}}");
+            return;
+        }
+
+        String rawJson = new String(bodyBytes, StandardCharsets.UTF_8);
+        JsonElement parsed;
+        try {
+            parsed = JsonParser.parseString(rawJson);
+        } catch (JsonParseException err) {
+            sendJson(exchange, 400, false,
+                "{\"error\":{\"code\":\"BAD_REQUEST\",\"message\":\"Malformed JSON payload\"}}");
+            return;
+        }
+
+        if (parsed == null || !parsed.isJsonObject()) {
+            sendJson(exchange, 400, false,
+                "{\"error\":{\"code\":\"BAD_REQUEST\",\"message\":\"Expected a JSON object\"}}");
+            return;
+        }
+
+        TfgChatModels.WebChatMessage message = TfgOnlineClient.parseWebChatMessage(parsed.getAsJsonObject());
+        if (message == null) {
+            sendJson(exchange, 400, false,
+                "{\"error\":{\"code\":\"BAD_REQUEST\",\"message\":\"Missing or invalid required fields (id, senderIgn, content)\"}}");
+            return;
+        }
+
+        handler.onInboundChat(message);
+        sendJson(exchange, 200, false, "{\"ok\":true}");
+    }
+
+    private static byte[] readLimitedBody(InputStream in, int maxBytes) throws IOException {
+        if (in == null) {
+            return new byte[0];
+        }
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        byte[] buf = new byte[2048];
+        int total = 0;
+        int read;
+        while ((read = in.read(buf)) != -1) {
+            total += read;
+            if (total > maxBytes) {
+                return null;
+            }
+            baos.write(buf, 0, read);
+        }
+        return baos.toByteArray();
     }
 
     private void handleDimensions(HttpExchange exchange, boolean isHead) throws IOException {
@@ -600,8 +698,8 @@ public final class HelperHttpServer {
 
     private static void addCorsHeaders(Headers headers) {
         headers.set("Access-Control-Allow-Origin", "*");
-        headers.set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
-        headers.set("Access-Control-Allow-Headers", "Authorization, If-None-Match");
+        headers.set("Access-Control-Allow-Methods", "GET, HEAD, POST, OPTIONS");
+        headers.set("Access-Control-Allow-Headers", "Authorization, Content-Type, If-None-Match");
         headers.set("Access-Control-Expose-Headers", "ETag, X-HowToGo-Content-Hash");
     }
 
