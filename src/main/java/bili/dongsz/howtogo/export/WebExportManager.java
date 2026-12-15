@@ -4,6 +4,7 @@ import bili.dongsz.howtogo.HowToGo;
 import bili.dongsz.howtogo.export.tfg.ForgeBlockMetadataResolver;
 import bili.dongsz.howtogo.export.tfg.ForgeWorldRegionProvider;
 import bili.dongsz.howtogo.export.tfg.HelperHttpServer;
+import bili.dongsz.howtogo.export.tfg.TfgOnlineBridge;
 import bili.dongsz.howtogo.road.RoadNetwork;
 import bili.dongsz.howtogo.sync.RoadSyncConfig;
 import com.mojang.brigadier.CommandDispatcher;
@@ -112,12 +113,14 @@ public final class WebExportManager {
                 snapshotInterval,
                 snapshotDims
             );
+            httpServer.setInboundChatHandler(TfgOnlineBridge.createInboundHttpHandler());
             httpServer.start();
             HowToGo.LOGGER.info(
-                "[HowToGo] export | HTTP server listening on http://{}:{} (auth={}, TFGT v3 + roadmap + admin-map, snapshotInterval={}s)",
+                "[HowToGo] export | HTTP server listening on http://{}:{} (auth={}, chatBridge={}, TFGT v3 + roadmap + admin-map, snapshotInterval={}s)",
                 httpServer.getBindAddress(),
                 httpServer.getBoundPort(),
                 token != null && !token.isBlank() ? "bearer" : "open",
+                httpServer.hasInboundChatHandler() ? "on" : "off",
                 snapshotInterval
             );
             return true;
@@ -172,8 +175,13 @@ public final class WebExportManager {
             ? ("pad=" + RoadSyncConfig.webExportRoadTilePaddingRegions())
             : "off";
 
+        String webUrlDesc = RoadSyncConfig.webAppUrl().isBlank() ? "off" : RoadSyncConfig.webAppUrl();
+        String chatBridgeDesc = RoadSyncConfig.chatBridgeEnabled()
+            ? ("on(poll=" + RoadSyncConfig.chatOutboxPollIntervalSeconds() + "s,sys=" + RoadSyncConfig.chatBridgeSystemEvents() + ")")
+            : "off";
+
         source.sendSuccess(() -> Component.literal(String.format(
-            "[HowToGo] export-http: %s (%s:%d, auth=%s, TFGT v3 512x512 + roadmap + admin-map) | interval=%ds | bounds=%s | nearRoads=%s | refreshing=%s",
+            "[HowToGo] export-http: %s (%s:%d, auth=%s, TFGT v3 512x512 + roadmap + admin-map) | interval=%ds | bounds=%s | nearRoads=%s | chatBridge=%s | webUrl=%s | refreshing=%s",
             running ? "running" : "stopped",
             bind,
             port,
@@ -181,6 +189,8 @@ public final class WebExportManager {
             RoadSyncConfig.webExportSnapshotIntervalSeconds(),
             boundsDesc,
             nearRoadsDesc,
+            chatBridgeDesc,
+            webUrlDesc,
             SNAPSHOT_RUNNING.get()
         )), false);
 
