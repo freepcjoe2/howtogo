@@ -526,8 +526,8 @@ class TfgOnlineChatAndVerifyTest {
             assertTrue(verBody.contains("\"ok\":true"));
             assertTrue(verBody.contains("\"server\":\"howtogo\""));
             assertTrue(verBody.contains("\"modVersion\":\"0.4.4\""));
-            assertTrue(verBody.contains("\"protocolVersion\":2"));
-            assertTrue(verBody.contains("\"minClientProtocolVersion\":1"));
+            assertTrue(verBody.contains("\"protocolVersion\":3"));
+            assertTrue(verBody.contains("\"minClientProtocolVersion\":2"));
             assertTrue(verBody.contains("\"terrain\":true"));
             assertTrue(verBody.contains("\"roadmap\":true"));
             assertTrue(verBody.contains("\"adminMap\":true"));
@@ -553,7 +553,7 @@ class TfgOnlineChatAndVerifyTest {
             );
             assertEquals(200, healthResp.statusCode());
             String healthBody = healthResp.body();
-            assertTrue(healthBody.contains("\"protocolVersion\":2"));
+            assertTrue(healthBody.contains("\"protocolVersion\":3"));
             assertTrue(healthBody.contains("\"modVersion\":\"0.4.4\""));
             assertTrue(healthBody.contains("\"chatBridge\":true"));
             assertTrue(healthBody.contains("\"chatPull\":true"));

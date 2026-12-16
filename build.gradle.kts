@@ -82,6 +82,13 @@ repositories {
     maven("https://maven.neoforged.net/releases") { name = "NeoForged" }
     maven("https://neoforged.forgecdn.net/releases") { name = "NeoForgedCDN" }
     maven("https://maven.minecraftforge.net/") { name = "MinecraftForge" }
+    maven("https://maven.latvian.dev/releases") {
+        name = "Latvian"
+        content {
+            includeGroup("dev.latvian.mods")
+            includeGroup("dev.latvian.apps")
+        }
+    }
     maven("https://api.modrinth.com/maven") {
         name = "Modrinth"
         content { includeGroup("maven.modrinth") }
@@ -116,9 +123,23 @@ dependencies {
         modCompileOnly(xaeroMinimapCoordinate)
     }
 
+    compileOnly("dev.latvian.mods:rhino-forge:2001.2.3-build.10")
+    testImplementation("dev.latvian.mods:rhino-forge:2001.2.3-build.10")
+    testImplementation("com.google.code.gson:gson:2.10.1")
+    annotationProcessor("org.spongepowered:mixin:0.8.5:processor")
+
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testRuntimeOnly("org.slf4j:slf4j-api:2.0.9")
+}
+
+mixin {
+    add(sourceSets.main.get(), "howtogo.refmap.json")
+    config("howtogo.mixins.json")
+}
+
+tasks.named<Jar>("jar") {
+    manifest.attributes(mapOf("MixinConfigs" to "howtogo.mixins.json"))
 }
 
 tasks.named<Test>("test") {
