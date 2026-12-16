@@ -6,6 +6,7 @@
   "refmap": "howtogo.refmap.json",
   "mixins": [
     "CommandsMixin",
+    "PlayerListMixin",
     "ServerGamePacketListenerImplMixin",
     "ServerPlayerMixin"
   ],

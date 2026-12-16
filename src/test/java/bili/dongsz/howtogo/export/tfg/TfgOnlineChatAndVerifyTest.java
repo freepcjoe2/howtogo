@@ -988,6 +988,61 @@ class TfgOnlineChatAndVerifyTest {
         assertNotNull(bounded.consume("seven eight nine"));
     }
 
+    @Test
+    void consoleAndBroadcastCommandChatFormatsAndPullsViaChatEvents(@TempDir Path tempDir) throws Exception {
+        assertEquals(
+            "[Server] Restarting in 5 minutes!",
+            TfgChatFormat.formatBroadcastCommandChat("Server", "\u00a7cRestarting in 5 minutes!\n", false)
+        );
+        assertEquals(
+            "[Server] Hello",
+            TfgChatFormat.formatBroadcastCommandChat("   ", "Hello", false)
+        );
+        assertEquals(
+            "* Server waves hello",
+            TfgChatFormat.formatBroadcastCommandChat("Server", "waves hello", true)
+        );
+        assertEquals("", TfgChatFormat.formatBroadcastCommandChat("Server", "   ", false));
+
+        TfgChatEventBuffer buffer = new TfgChatEventBuffer(16, tempDir.resolve("chat-events.jsonl"));
+        buffer.start();
+        HelperHttpServer srv = new HelperHttpServer("127.0.0.1", 0, "chat-secret", 60, minimalProvider());
+        srv.setChatEventBuffer(buffer);
+        srv.start();
+        try {
+            String formatted = TfgChatFormat.formatBroadcastCommandChat("Server", "Maintenance soon", false);
+            TfgChatEventBuffer.ChatEvent ev = buffer.append(new TfgChatModels.ChatIngestItem(
+                "srv-msg-1",
+                "system",
+                "Server",
+                null,
+                formatted,
+                "2026-12-16T00:00:00Z"
+            ));
+            assertNotNull(ev);
+            assertEquals("system", ev.kind());
+            assertEquals("Server", ev.senderIgn());
+            assertNull(ev.senderUuid());
+            assertEquals("[Server] Maintenance soon", ev.content());
+
+            String base = "http://127.0.0.1:" + srv.getBoundPort();
+            HttpClient client = HttpClient.newHttpClient();
+            HttpResponse<String> resp = client.send(
+                HttpRequest.newBuilder(URI.create(base + "/api/v1/chat/events?afterSeq=0"))
+                    .header("Authorization", "Bearer chat-secret")
+                    .GET().build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertEquals(200, resp.statusCode());
+            assertTrue(resp.body().contains("\"kind\":\"system\""));
+            assertTrue(resp.body().contains("\"senderIgn\":\"Server\""));
+            assertTrue(resp.body().contains("\"[Server] Maintenance soon\""));
+        } finally {
+            srv.stop();
+            buffer.stop();
+        }
+    }
+
     private static String extractJsonString(String json, String key) {
         Matcher m = Pattern.compile("\"" + Pattern.quote(key) + "\":\"([^\"]*)\"").matcher(json);
         assertTrue(m.find(), "Missing string field '" + key + "' in " + json);
