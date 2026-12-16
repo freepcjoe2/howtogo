@@ -7,9 +7,11 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.ChatType;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.PlayerChatMessage;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.storage.LevelResource;
@@ -534,6 +536,52 @@ public final class TfgOnlineBridge {
             ign,
             player.getUUID().toString(),
             content,
+            Instant.now().toString()
+        ));
+    }
+
+    /**
+     * Captures {@code /say} and {@code /me} command broadcasts (including {@code [Server]} console chat).
+     */
+    public static void onBroadcastCommandChat(
+        PlayerChatMessage message,
+        CommandSourceStack source,
+        ChatType.Bound boundChatType
+    ) {
+        if (!RoadSyncConfig.chatBridgeEnabled() || message == null || source == null) {
+            return;
+        }
+        String rawText = message.decoratedContent() != null
+            ? message.decoratedContent().getString()
+            : message.signedContent();
+        boolean isEmote = boundChatType != null
+            && boundChatType.chatType() != null
+            && boundChatType.chatType().chat() != null
+            && "chat.type.emote".equals(boundChatType.chatType().chat().translationKey());
+
+        String senderIgn;
+        String senderUuid;
+        if (source.getEntity() instanceof ServerPlayer player) {
+            senderIgn = TfgChatFormat.sanitizeIgn(player.getGameProfile().getName());
+            senderUuid = player.getUUID().toString();
+        } else {
+            senderIgn = TfgChatFormat.sanitizeIgn(source.getTextName());
+            if (senderIgn.isEmpty()) {
+                senderIgn = "Server";
+            }
+            senderUuid = null;
+        }
+
+        String formatted = TfgChatFormat.formatBroadcastCommandChat(senderIgn, rawText, isEmote);
+        if (formatted.isEmpty()) {
+            return;
+        }
+        recordOutgoingChatEvent(new TfgChatModels.ChatIngestItem(
+            UUID.randomUUID().toString(),
+            "system",
+            senderIgn,
+            senderUuid,
+            formatted,
             Instant.now().toString()
         ));
     }

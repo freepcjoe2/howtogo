@@ -61,6 +61,26 @@ public final class TfgChatFormat {
     }
 
     /**
+     * Formats a command-broadcast chat message (such as console {@code /say} or {@code /me})
+     * into plain single-line text capped to {@link #MAX_INGEST_CONTENT_LENGTH} chars.
+     */
+    public static String formatBroadcastCommandChat(String senderName, String rawMessage, boolean isEmote) {
+        String message = sanitizeIngestContent(rawMessage);
+        if (message.isEmpty()) {
+            return "";
+        }
+        String sender = sanitizeIgn(senderName);
+        if (sender.isEmpty()) {
+            sender = "Server";
+        }
+        String formatted = isEmote ? ("* " + sender + " " + message) : ("[" + sender + "] " + message);
+        if (formatted.length() > MAX_INGEST_CONTENT_LENGTH) {
+            return formatted.substring(0, MAX_INGEST_CONTENT_LENGTH);
+        }
+        return formatted;
+    }
+
+    /**
      * Builds the exact 3-line hover tooltip lines for a TFG Online web chat sender:
      * <ol>
      *   <li>{@code [IGN]}</li>

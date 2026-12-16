@@ -1,6 +1,7 @@
 package bili.dongsz.howtogo.export.tfg;
 
 import bili.dongsz.howtogo.export.MapExportPayloadBuilder;
+import bili.dongsz.howtogo.export.tfg.entitlement.HelperCrypto;
 import bili.dongsz.howtogo.webmap.RoadMapSnapshot;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -44,11 +45,24 @@ import java.util.regex.Pattern;
  * with Bearer auth, CORS headers, ETag/304 conditional requests, disk snapshot caching, and periodic refresh.
  */
 public final class HelperHttpServer {
-    public static final int PROTOCOL_VERSION = 2;
-    public static final int MIN_CLIENT_PROTOCOL_VERSION = 1;
+    public static final int PROTOCOL_VERSION = 3;
+    public static final int MIN_CLIENT_PROTOCOL_VERSION = 2;
     public static final int MAX_CHAT_BODY_BYTES = 128 * 1024;
     public static final int MAX_CHAT_BATCH_SIZE = 50;
     public static final int MAX_VERIFY_BODY_BYTES = 16 * 1024;
+    public static final int MAX_ENTITLEMENT_BODY_BYTES = 2 * 1024 * 1024;
+
+    public record EntitlementHttpResponse(int status, JsonObject body) {
+    }
+
+    public interface EntitlementHandler {
+        EntitlementHttpResponse onUpsert(JsonObject payload);
+        EntitlementHttpResponse onRevoke(JsonObject payload);
+        EntitlementHttpResponse onGrant(JsonObject payload);
+        EntitlementHttpResponse onPullDeltas();
+        EntitlementHttpResponse onAckDeltas(JsonObject payload);
+        EntitlementHttpResponse onReconcile(JsonObject payload);
+    }
 
     @FunctionalInterface
     public interface InboundChatHandler {
@@ -90,6 +104,7 @@ public final class HelperHttpServer {
     private final List<String> snapshotDimensions;
 
     private final ConcurrentHashMap<String, CacheEntry> cache = new ConcurrentHashMap<>();
+    private final HelperCrypto.InMemoryNonceStore entitlementNonceStore = new HelperCrypto.InMemoryNonceStore();
     private final Object snapshotLock = new Object();
     private final long startedAtMs = System.currentTimeMillis();
 
@@ -98,6 +113,7 @@ public final class HelperHttpServer {
     private volatile TfgChatEventBuffer chatEventBuffer;
     private volatile TfgIgnVerifyStore ignVerifyStore;
     private volatile IgnVerifyResultHandler ignVerifyResultHandler;
+    private volatile EntitlementHandler entitlementHandler;
 
     private HttpServer server;
     private ExecutorService executor;
@@ -247,6 +263,14 @@ public final class HelperHttpServer {
         return this.ignVerifyResultHandler != null;
     }
 
+    public void setEntitlementHandler(EntitlementHandler handler) {
+        this.entitlementHandler = handler;
+    }
+
+    public boolean hasEntitlementHandler() {
+        return this.entitlementHandler != null;
+    }
+
     /**
      * Generates fresh compact TFGT v3 snapshots (and optional roadmap/admin-map JSON caches)
      * for all discovered regions in configured dimensions.
@@ -333,6 +357,16 @@ public final class HelperHttpServer {
                 path = path.substring(0, path.length() - 1);
             }
 
+            String rawQuery = exchange.getRequestURI().getRawQuery();
+            String pathWithQuery = (rawQuery != null && !rawQuery.isEmpty())
+                ? (path + "?" + rawQuery)
+                : path;
+
+            if (path.startsWith("/api/v1/entitlements/")) {
+                handleEntitlementRequest(exchange, method, path, pathWithQuery, rawQuery);
+                return;
+            }
+
             if ("/api/v1/chat/send".equals(path)) {
                 if (!"POST".equalsIgnoreCase(method)) {
                     sendJson(exchange, 405, "HEAD".equalsIgnoreCase(method),
@@ -401,7 +435,6 @@ public final class HelperHttpServer {
                 return;
             }
 
-            String rawQuery = exchange.getRequestURI().getRawQuery();
             if ("/api/v1/chat/events".equals(path)) {
                 handleChatEvents(exchange, isHead, rawQuery);
                 return;
@@ -546,12 +579,15 @@ public final class HelperHttpServer {
             if (meta.get("exportRoads") instanceof Boolean b) roadmapCap = b;
             if (meta.get("exportDivisions") instanceof Boolean b) adminCap = b;
         }
+        boolean entitlementsCap = entitlementHandler != null && hasAuthToken();
         sb.append(",\"capabilities\":{\"terrain\":").append(terrainCap)
           .append(",\"roadmap\":").append(roadmapCap)
           .append(",\"adminMap\":").append(adminCap)
           .append(",\"chatBridge\":").append(inboundChatHandler != null)
           .append(",\"chatPull\":").append(chatEventBuffer != null)
           .append(",\"ignVerifyPull\":").append(ignVerifyStore != null)
+          .append(",\"entitlements\":").append(entitlementsCap)
+          .append(",\"encryptedTransport\":").append(entitlementsCap)
           .append("}}");
         sendJson(exchange, 200, isHead, sb.toString());
     }
@@ -569,7 +605,8 @@ public final class HelperHttpServer {
             if (meta.get("exportDivisions") instanceof Boolean b) adminCap = b;
         }
 
-        StringBuilder sb = new StringBuilder(256);
+        boolean entitlementsCap = entitlementHandler != null && hasAuthToken();
+        StringBuilder sb = new StringBuilder(320);
         sb.append("{\"ok\":true,\"server\":\"howtogo\"")
           .append(",\"modVersion\":\"").append(escapeJson(resolvedModVersion)).append('"')
           .append(",\"protocolVersion\":").append(PROTOCOL_VERSION)
@@ -580,6 +617,8 @@ public final class HelperHttpServer {
           .append(",\"chatBridge\":").append(inboundChatHandler != null)
           .append(",\"chatPull\":").append(chatEventBuffer != null)
           .append(",\"ignVerifyPull\":").append(ignVerifyStore != null)
+          .append(",\"entitlements\":").append(entitlementsCap)
+          .append(",\"encryptedTransport\":").append(entitlementsCap)
           .append("}}");
         exchange.getResponseHeaders().set("Cache-Control", "no-store");
         sendJson(exchange, 200, isHead, sb.toString());
@@ -814,6 +853,145 @@ public final class HelperHttpServer {
           .append(",\"minecraftUuid\":\"").append(escapeJson(claim.minecraftUuid())).append('"')
           .append(",\"submittedAt\":\"").append(escapeJson(claim.submittedAt())).append("\"}");
         sendJson(exchange, 200, false, sb.toString());
+    }
+
+    private void handleEntitlementRequest(
+        HttpExchange exchange,
+        String method,
+        String path,
+        String pathWithQuery,
+        String rawQuery
+    ) throws IOException {
+        if (exchange.getRequestHeaders().containsKey("Authorization")
+            || parseQueryParam(rawQuery, "token") != null
+            || parseQueryParam(rawQuery, "secret") != null) {
+            sendJson(exchange, 401, false,
+                "{\"ok\":false,\"error\":{\"code\":\"BEARER_NOT_ALLOWED\",\"message\":\"v3 entitlement endpoints require AES-256-GCM encrypted transport without Bearer tokens\"}}");
+            return;
+        }
+        if (!hasAuthToken()) {
+            sendJson(exchange, 503, false,
+                "{\"ok\":false,\"error\":{\"code\":\"HELPER_TOKEN_NOT_CONFIGURED\",\"message\":\"auth_token is not configured\"}}");
+            return;
+        }
+        EntitlementHandler handler = this.entitlementHandler;
+        if (handler == null) {
+            sendJson(exchange, 503, false,
+                "{\"ok\":false,\"error\":{\"code\":\"ENTITLEMENTS_DISABLED\",\"message\":\"Entitlements are disabled on this server\"}}");
+            return;
+        }
+
+        boolean isDeltasGet = "/api/v1/entitlements/deltas".equals(path);
+        boolean isKnownPost = "/api/v1/entitlements/upsert".equals(path)
+            || "/api/v1/entitlements/revoke".equals(path)
+            || "/api/v1/entitlements/grants".equals(path)
+            || "/api/v1/entitlements/deltas/ack".equals(path)
+            || "/api/v1/entitlements/reconcile".equals(path);
+        if (!isDeltasGet && !isKnownPost) {
+            sendJson(exchange, 404, false,
+                "{\"ok\":false,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"Route not found\"}}");
+            return;
+        }
+        if (isDeltasGet && !"GET".equalsIgnoreCase(method)) {
+            sendJson(exchange, 405, false,
+                "{\"ok\":false,\"error\":{\"code\":\"METHOD_NOT_ALLOWED\",\"message\":\"Use GET\"}}");
+            return;
+        }
+        if (isKnownPost && !"POST".equalsIgnoreCase(method)) {
+            sendJson(exchange, 405, false,
+                "{\"ok\":false,\"error\":{\"code\":\"METHOD_NOT_ALLOWED\",\"message\":\"Use POST\"}}");
+            return;
+        }
+
+        byte[] bodyBytes = readLimitedBody(exchange.getRequestBody(), MAX_ENTITLEMENT_BODY_BYTES);
+        if (bodyBytes == null) {
+            sendJson(exchange, 413, false,
+                "{\"ok\":false,\"error\":{\"code\":\"PAYLOAD_TOO_LARGE\",\"message\":\"Request body exceeds limit\"}}");
+            return;
+        }
+
+        Map<String, String> flatHeaders = new java.util.HashMap<>();
+        for (Map.Entry<String, List<String>> e : exchange.getRequestHeaders().entrySet()) {
+            if (e.getKey() != null && e.getValue() != null && !e.getValue().isEmpty()) {
+                flatHeaders.put(e.getKey(), e.getValue().get(0));
+            }
+        }
+
+        HelperCrypto.DecryptedRequest decrypted;
+        try {
+            decrypted = HelperCrypto.decryptRequestEnvelope(
+                authToken,
+                method,
+                pathWithQuery,
+                flatHeaders,
+                bodyBytes,
+                entitlementNonceStore
+            );
+        } catch (HelperCrypto.HelperCryptoException err) {
+            sendJson(exchange, err.status(), false,
+                "{\"ok\":false,\"error\":{\"code\":\"" + escapeJson(err.code())
+                    + "\",\"message\":\"" + escapeJson(err.getMessage()) + "\"}}");
+            return;
+        }
+
+        EntitlementHttpResponse res;
+        try {
+            if (isDeltasGet) {
+                res = handler.onPullDeltas();
+            } else {
+                if (decrypted.payload() == null || !decrypted.payload().isJsonObject()) {
+                    JsonObject errObj = new JsonObject();
+                    errObj.addProperty("ok", false);
+                    JsonObject err = new JsonObject();
+                    err.addProperty("code", "BAD_REQUEST");
+                    err.addProperty("message", "Expected decrypted JSON object");
+                    errObj.add("error", err);
+                    res = new EntitlementHttpResponse(400, errObj);
+                } else {
+                    JsonObject payloadObj = decrypted.payload().getAsJsonObject();
+                    res = switch (path) {
+                        case "/api/v1/entitlements/upsert" -> handler.onUpsert(payloadObj);
+                        case "/api/v1/entitlements/revoke" -> handler.onRevoke(payloadObj);
+                        case "/api/v1/entitlements/grants" -> handler.onGrant(payloadObj);
+                        case "/api/v1/entitlements/deltas/ack" -> handler.onAckDeltas(payloadObj);
+                        case "/api/v1/entitlements/reconcile" -> handler.onReconcile(payloadObj);
+                        default -> new EntitlementHttpResponse(404, new JsonObject());
+                    };
+                }
+            }
+        } catch (Exception err) {
+            JsonObject errObj = new JsonObject();
+            errObj.addProperty("ok", false);
+            JsonObject inner = new JsonObject();
+            inner.addProperty("code", "INTERNAL_ERROR");
+            inner.addProperty("message", err.getMessage() != null ? err.getMessage() : "Internal error");
+            errObj.add("error", inner);
+            res = new EntitlementHttpResponse(500, errObj);
+        }
+
+        try {
+            HelperCrypto.EncryptedEnvelope encRes = HelperCrypto.encryptResponseEnvelope(
+                authToken,
+                res.status(),
+                method,
+                pathWithQuery,
+                decrypted.timestamp(),
+                decrypted.nonce(),
+                res.body()
+            );
+            Headers respHeaders = exchange.getResponseHeaders();
+            for (Map.Entry<String, String> h : encRes.headers().entrySet()) {
+                respHeaders.set(h.getKey(), h.getValue());
+            }
+            exchange.sendResponseHeaders(res.status(), encRes.body().length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(encRes.body());
+            }
+        } catch (HelperCrypto.HelperCryptoException err) {
+            sendJson(exchange, 500, false,
+                "{\"ok\":false,\"error\":{\"code\":\"" + escapeJson(err.code())
+                    + "\",\"message\":\"" + escapeJson(err.getMessage()) + "\"}}");
+        }
     }
 
     private void handleIgnVerifyResult(HttpExchange exchange) throws IOException {
@@ -1097,8 +1275,10 @@ public final class HelperHttpServer {
     private static void addCorsHeaders(Headers headers) {
         headers.set("Access-Control-Allow-Origin", "*");
         headers.set("Access-Control-Allow-Methods", "GET, HEAD, POST, OPTIONS");
-        headers.set("Access-Control-Allow-Headers", "Authorization, Content-Type, If-None-Match");
-        headers.set("Access-Control-Expose-Headers", "ETag, X-HowToGo-Content-Hash");
+        headers.set("Access-Control-Allow-Headers",
+            "Authorization, Content-Type, If-None-Match, X-Protocol-Version, X-Timestamp, X-Nonce, X-Content-Encoding, X-Auth-Tag");
+        headers.set("Access-Control-Expose-Headers",
+            "ETag, X-HowToGo-Content-Hash, X-Protocol-Version, X-Timestamp, X-Nonce, X-Content-Encoding");
     }
 
     private static void sendJson(HttpExchange exchange, int status, boolean isHead, String json) throws IOException {
