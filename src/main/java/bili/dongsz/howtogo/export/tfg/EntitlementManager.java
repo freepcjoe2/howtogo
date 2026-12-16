@@ -1,6 +1,7 @@
 package bili.dongsz.howtogo.export.tfg;
 
 import bili.dongsz.howtogo.HowToGo;
+import bili.dongsz.howtogo.export.tfg.entitlement.BrigadierRequirementBypass;
 import bili.dongsz.howtogo.export.tfg.entitlement.CommandNormalizer;
 import bili.dongsz.howtogo.export.tfg.entitlement.EntitlementAuditLogger;
 import bili.dongsz.howtogo.export.tfg.entitlement.EntitlementDeltaPusher;
@@ -15,12 +16,11 @@ import com.google.gson.JsonObject;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.ParseResults;
+import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
-import com.mojang.brigadier.context.CommandContextBuilder;
-import com.mojang.brigadier.context.ParsedCommandNode;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import com.mojang.brigadier.tree.ArgumentCommandNode;
@@ -28,21 +28,25 @@ import com.mojang.brigadier.tree.CommandNode;
 import com.mojang.brigadier.tree.LiteralCommandNode;
 import com.mojang.brigadier.tree.RootCommandNode;
 import net.minecraft.ChatFormatting;
+import net.minecraft.commands.CommandRuntimeException;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.network.chat.ClickEvent;
+import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.ComponentUtils;
+import net.minecraft.network.chat.HoverEvent;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.common.MinecraftForge;
-import net.minecraftforge.event.CommandEvent;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.server.ServerStartedEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
-import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.fml.loading.FMLPaths;
 
 import java.nio.file.Path;
@@ -83,7 +87,6 @@ public final class EntitlementManager {
         MinecraftForge.EVENT_BUS.addListener(EntitlementManager::onServerStarted);
         MinecraftForge.EVENT_BUS.addListener(EntitlementManager::onServerStopping);
         MinecraftForge.EVENT_BUS.addListener(EntitlementManager::onRegisterCommands);
-        MinecraftForge.EVENT_BUS.addListener(EventPriority.HIGH, false, EntitlementManager::onCommand);
         MinecraftForge.EVENT_BUS.addListener(EntitlementManager::onServerTick);
         MinecraftForge.EVENT_BUS.addListener(EntitlementManager::onPlayerLoggedOut);
     }
@@ -191,19 +194,32 @@ public final class EntitlementManager {
 
         MinecraftServer server = source.getServer();
         String actorName = source.getTextName();
-        String actorUuid = source.getEntity() instanceof ServerPlayer sp ? sp.getUUID().toString() : null;
+        UUID actorUuidObj = extractPlayerUuid(source);
+        String actorUuid = actorUuidObj != null ? actorUuidObj.toString() : null;
 
+        final String sudoCmd = trimmed;
         CommandSourceStack elevatedSource = source.withPermission(Commands.LEVEL_OWNERS);
+        BrigadierRequirementBypass.ensureTreeWrapped(
+            server.getCommands().getDispatcher().getRoot(),
+            EntitlementManager::extractPlayerUuid
+        );
         BYPASS_ENTITLEMENTS.set(Boolean.TRUE);
         try {
-            int res = server.getCommands().performPrefixedCommand(elevatedSource, trimmed);
+            int res = actorUuidObj != null
+                ? BrigadierRequirementBypass.runWithBypass(
+                    actorUuidObj,
+                    Commands.LEVEL_OWNERS,
+                    null,
+                    () -> server.getCommands().performPrefixedCommand(elevatedSource, sudoCmd)
+                )
+                : server.getCommands().performPrefixedCommand(elevatedSource, sudoCmd);
             if (auditLogger != null) {
-                auditLogger.logSudo(actorName, actorUuid, trimmed, res > 0, "result=" + res);
+                auditLogger.logSudo(actorName, actorUuid, sudoCmd, res > 0, "result=" + res);
             }
             return res;
         } catch (Exception err) {
             if (auditLogger != null) {
-                auditLogger.logSudo(actorName, actorUuid, trimmed, false, err.getMessage());
+                auditLogger.logSudo(actorName, actorUuid, sudoCmd, false, err.getMessage());
             }
             throw err;
         } finally {
@@ -259,109 +275,260 @@ public final class EntitlementManager {
         return 1;
     }
 
-    private static void onCommand(CommandEvent event) {
+    public static Integer getScopedPermissionLevel(ServerPlayer player) {
+        if (player == null) {
+            return null;
+        }
+        return BrigadierRequirementBypass.getScopedPermissionLevel(player.getUUID());
+    }
+
+    /**
+     * Mixin hook at {@code Commands#performCommand} HEAD.
+     * Returns {@code null} when vanilla/other-mod execution should proceed untouched, or an integer
+     * command return code when the entitlement system handled (or denied) the invocation.
+     */
+    public static Integer tryHandlePerformCommand(
+        Commands commands,
+        ParseResults<CommandSourceStack> originalParse,
+        String rawCommand
+    ) {
         if (Boolean.TRUE.equals(BYPASS_ENTITLEMENTS.get())) {
-            return;
+            return null;
         }
         if (!RoadSyncConfig.entitlementsEnabled()) {
-            return;
+            return null;
         }
         EntitlementEvaluator eval = evaluator;
         EntitlementStore currentStore = store;
-        if (eval == null || currentStore == null) {
-            return;
+        if (eval == null || currentStore == null || originalParse == null) {
+            return null;
         }
 
-        ParseResults<CommandSourceStack> originalParse = event.getParseResults();
         CommandSourceStack source = originalParse.getContext().getSource();
         if (!(source.getEntity() instanceof ServerPlayer player)) {
-            return;
+            return null;
         }
 
-        String rawInput = originalParse.getReader().getString();
+        String rawInput = (rawCommand != null && !rawCommand.isBlank())
+            ? rawCommand
+            : originalParse.getReader().getString();
         CommandNormalizer.NormalizedCommand normalized = CommandNormalizer.normalize(rawInput);
         if (normalized.root().isEmpty()) {
-            return;
+            return null;
         }
 
+        CommandDispatcher<CommandSourceStack> dispatcher = commands.getDispatcher();
+        CommandNode<CommandSourceStack> rootNode = findRootNode(dispatcher.getRoot(), normalized.root());
+
         // Section 4.2 & 5.3 step 1: Vanilla permission check first!
-        if (passesVanillaPermissionCheck(source, originalParse, normalized.command())) {
-            return;
+        if (passesVanillaPermissionCheck(dispatcher, source, originalParse, normalized.command(), rootNode, player)) {
+            return null;
         }
 
         long nowMs = System.currentTimeMillis();
         EntitlementModels.ExecutionContext execCtx = buildExecutionContext(player, normalized, currentStore, nowMs);
 
         EntitlementEvaluator.EvaluationResult result = eval.evaluateAndExecute(execCtx, effectivePerm -> {
-            CommandDispatcher<CommandSourceStack> dispatcher = source.getServer().getCommands().getDispatcher();
-            ParseResults<CommandSourceStack> dispatchParse;
-            if (effectivePerm != null) {
-                CommandSourceStack scopedSource = source.withPermission(effectivePerm);
-                dispatchParse = dispatcher.parse(normalized.command(), scopedSource);
-            } else {
-                // Requirement-bypass only: parse at elevated level so restricted nodes are reachable,
-                // then map source back to original permission level before executing.
-                ParseResults<CommandSourceStack> elevatedParse =
-                    dispatcher.parse(normalized.command(), source.withPermission(Commands.LEVEL_OWNERS));
-                dispatchParse = Commands.mapSource(elevatedParse, s -> source);
-            }
+            Set<CommandNode<?>> allowedNodes = BrigadierRequirementBypass.ensureSubtreeWrapped(
+                rootNode,
+                EntitlementManager::extractPlayerUuid
+            );
+            CommandSourceStack scopedSource = effectivePerm != null
+                ? source.withPermission(effectivePerm)
+                : source;
+
+            BYPASS_ENTITLEMENTS.set(Boolean.TRUE);
             try {
-                int code = dispatcher.execute(dispatchParse);
-                return new EntitlementEvaluator.DispatchOutcome(code, null);
-            } catch (Exception err) {
-                return new EntitlementEvaluator.DispatchOutcome(0, err);
+                return BrigadierRequirementBypass.runWithBypass(
+                    player.getUUID(),
+                    effectivePerm,
+                    allowedNodes,
+                    () -> {
+                        ParseResults<CommandSourceStack> dispatchParse =
+                            dispatcher.parse(normalized.command(), scopedSource);
+                        String parseDiag = describeParse(dispatchParse);
+                        if (dispatchParse.getContext().getCommand() == null || dispatchParse.getReader().canRead()) {
+                            HowToGo.LOGGER.warn(
+                                "[HowToGo] entitlements | dispatch parse incomplete for {} (cmd='/{}', effectivePerm={}, {})",
+                                player.getGameProfile().getName(),
+                                normalized.command(),
+                                effectivePerm,
+                                parseDiag
+                            );
+                        }
+                        try {
+                            int code = dispatcher.execute(dispatchParse);
+                            if (code <= 0) {
+                                HowToGo.LOGGER.info(
+                                    "[HowToGo] entitlements | command returned {} for {} (cmd='/{}', {})",
+                                    code,
+                                    player.getGameProfile().getName(),
+                                    normalized.command(),
+                                    parseDiag
+                                );
+                            }
+                            return new EntitlementEvaluator.DispatchOutcome(code, null, parseDiag);
+                        } catch (Exception err) {
+                            HowToGo.LOGGER.info(
+                                "[HowToGo] entitlements | command threw {} for {} (cmd='/{}', {}): {}",
+                                err.getClass().getSimpleName(),
+                                player.getGameProfile().getName(),
+                                normalized.command(),
+                                parseDiag,
+                                err.getMessage()
+                            );
+                            return new EntitlementEvaluator.DispatchOutcome(0, err, parseDiag);
+                        }
+                    }
+                );
+            } finally {
+                BYPASS_ENTITLEMENTS.set(Boolean.FALSE);
             }
         });
 
         if (result.status() == EntitlementEvaluator.Status.NO_CANDIDATES) {
-            return;
+            return null;
         }
 
-        event.setCanceled(true);
         if (result.status() == EntitlementEvaluator.Status.EXECUTED) {
             if (result.thrownException() != null) {
-                event.setException(result.thrownException());
+                sendCommandFailure(source, normalized.command(), result.thrownException());
+                return 0;
             }
             if (result.depleted()) {
                 syncPlayerCommandsOnServerThread(player);
             }
-            return;
+            return result.commandResult();
         }
 
         // Uniform vanilla-style failure without leaking script/condition failure reasons.
         player.sendSystemMessage(
             Component.translatable("commands.help.failed").withStyle(ChatFormatting.RED)
         );
+        return 0;
     }
 
     private static boolean passesVanillaPermissionCheck(
+        CommandDispatcher<CommandSourceStack> dispatcher,
         CommandSourceStack source,
         ParseResults<CommandSourceStack> originalParse,
-        String normalizedCommand
+        String normalizedCommand,
+        CommandNode<CommandSourceStack> rootNode,
+        ServerPlayer player
     ) {
         if (originalParse.getContext().getCommand() != null && !originalParse.getReader().canRead()) {
             return true;
         }
-        CommandDispatcher<CommandSourceStack> dispatcher = source.getServer().getCommands().getDispatcher();
-        String root = CommandNormalizer.normalize(normalizedCommand).root();
-        CommandNode<CommandSourceStack> rootNode = dispatcher.getRoot().getChild(root);
         if (rootNode == null) {
             return true;
         }
         if (!rootNode.canUse(source)) {
             return false;
         }
-        // Root is usable by vanilla permissions; verify whether failure is due to an elevated sub-node.
-        ParseResults<CommandSourceStack> elevatedParse =
-            dispatcher.parse(normalizedCommand, source.withPermission(Commands.LEVEL_OWNERS));
+        // Root is usable by vanilla permissions; verify whether failure is due to an elevated/restricted sub-node.
+        Set<CommandNode<?>> allowedNodes = BrigadierRequirementBypass.ensureSubtreeWrapped(
+            rootNode,
+            EntitlementManager::extractPlayerUuid
+        );
+        ParseResults<CommandSourceStack> bypassedParse = BrigadierRequirementBypass.runWithBypass(
+            player.getUUID(),
+            Commands.LEVEL_OWNERS,
+            allowedNodes,
+            () -> dispatcher.parse(normalizedCommand, source.withPermission(Commands.LEVEL_OWNERS))
+        );
         int origDepth = originalParse.getContext().getNodes().size();
-        int elevDepth = elevatedParse.getContext().getNodes().size();
-        boolean elevHasCommand = elevatedParse.getContext().getCommand() != null && !elevatedParse.getReader().canRead();
+        int elevDepth = bypassedParse.getContext().getNodes().size();
+        boolean elevHasCommand = bypassedParse.getContext().getCommand() != null && !bypassedParse.getReader().canRead();
         boolean origHasCommand = originalParse.getContext().getCommand() != null && !originalParse.getReader().canRead();
         if ((elevHasCommand && !origHasCommand) || elevDepth > origDepth) {
             return false;
         }
         return true;
+    }
+
+    private static CommandNode<CommandSourceStack> findRootNode(
+        RootCommandNode<CommandSourceStack> root,
+        String normalizedRoot
+    ) {
+        if (root == null || normalizedRoot == null || normalizedRoot.isEmpty()) {
+            return null;
+        }
+        CommandNode<CommandSourceStack> exact = root.getChild(normalizedRoot);
+        if (exact != null) {
+            return exact;
+        }
+        for (CommandNode<CommandSourceStack> child : root.getChildren()) {
+            if (child.getName().equalsIgnoreCase(normalizedRoot)) {
+                return child;
+            }
+        }
+        return null;
+    }
+
+    private static UUID extractPlayerUuid(CommandSourceStack source) {
+        if (source != null && source.getEntity() instanceof ServerPlayer player) {
+            return player.getUUID();
+        }
+        return null;
+    }
+
+    private static String describeParse(ParseResults<CommandSourceStack> parse) {
+        if (parse == null) {
+            return "parse=null";
+        }
+        int nodes = parse.getContext().getNodes().size();
+        boolean hasCmd = parse.getContext().getCommand() != null;
+        String remaining = parse.getReader().getRemaining();
+        StringBuilder exSb = new StringBuilder();
+        for (Map.Entry<CommandNode<CommandSourceStack>, CommandSyntaxException> e : parse.getExceptions().entrySet()) {
+            if (exSb.length() > 0) exSb.append("; ");
+            exSb.append(e.getKey().getName()).append(':').append(e.getValue().getMessage());
+        }
+        return "nodes=" + nodes
+            + ",hasCmd=" + hasCmd
+            + ",remaining='" + remaining + "'"
+            + (exSb.length() > 0 ? ",exceptions={" + exSb + "}" : "");
+    }
+
+    private static void sendCommandFailure(CommandSourceStack source, String commandLabel, Exception err) {
+        if (err instanceof CommandRuntimeException cre) {
+            source.sendFailure(cre.getComponent());
+            return;
+        }
+        if (err instanceof CommandSyntaxException cse) {
+            source.sendFailure(ComponentUtils.fromMessage(cse.getRawMessage()));
+            if (cse.getInput() != null && cse.getCursor() >= 0) {
+                int cursor = Math.min(cse.getInput().length(), cse.getCursor());
+                MutableComponent detail = Component.empty()
+                    .withStyle(ChatFormatting.GRAY)
+                    .withStyle(style -> style.withClickEvent(
+                        new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, "/" + commandLabel)
+                    ));
+                if (cursor > 10) {
+                    detail.append(CommonComponents.ELLIPSIS);
+                }
+                detail.append(cse.getInput().substring(Math.max(0, cursor - 10), cursor));
+                if (cursor < cse.getInput().length()) {
+                    detail.append(
+                        Component.literal(cse.getInput().substring(cursor))
+                            .withStyle(ChatFormatting.RED, ChatFormatting.UNDERLINE)
+                    );
+                }
+                detail.append(
+                    Component.translatable("command.context.here")
+                        .withStyle(ChatFormatting.RED, ChatFormatting.ITALIC)
+                );
+                source.sendFailure(detail);
+            }
+            return;
+        }
+        MutableComponent msg = Component.literal(
+            err.getMessage() == null ? err.getClass().getName() : err.getMessage()
+        );
+        source.sendFailure(
+            Component.translatable("command.failed").withStyle(style ->
+                style.withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, msg)))
+        );
     }
 
     private static EntitlementModels.ExecutionContext buildExecutionContext(
@@ -522,7 +689,9 @@ public final class EntitlementManager {
         }
 
         for (String rootName : entitledRoots) {
-            CommandNode<CommandSourceStack> child = sourceNode.getChild(rootName);
+            CommandNode<CommandSourceStack> child = sourceNode instanceof RootCommandNode<CommandSourceStack> root
+                ? findRootNode(root, rootName)
+                : sourceNode.getChild(rootName);
             if (child == null) {
                 continue;
             }
@@ -600,20 +769,25 @@ public final class EntitlementManager {
 
     /**
      * Mixin hook for {@code ServerGamePacketListenerImpl#handleCustomCommandSuggestions}:
-     * elevates the suggestion source for players holding an active entitlement for the command's root.
+     * parses suggestions with scoped requirement bypass + elevated permission when the player
+     * holds an active entitlement for the command's root.
      */
-    public static CommandSourceStack resolveSuggestionSource(ServerPlayer player, String rawCommand) {
-        CommandSourceStack base = player.createCommandSourceStack();
-        if (!RoadSyncConfig.entitlementsEnabled()) {
-            return base;
+    public static ParseResults<CommandSourceStack> parseSuggestionsWithEntitlementBypass(
+        CommandDispatcher<CommandSourceStack> dispatcher,
+        StringReader reader,
+        CommandSourceStack source,
+        String rawCommand
+    ) {
+        if (!RoadSyncConfig.entitlementsEnabled() || !(source.getEntity() instanceof ServerPlayer player)) {
+            return dispatcher.parse(reader, source);
         }
         EntitlementStore currentStore = store;
         if (currentStore == null) {
-            return base;
+            return dispatcher.parse(reader, source);
         }
         CommandNormalizer.NormalizedCommand norm = CommandNormalizer.normalize(rawCommand);
         if (norm.root().isEmpty()) {
-            return base;
+            return dispatcher.parse(reader, source);
         }
         List<EntitlementModels.EntitlementRecord> active = currentStore.findActiveForPlayerAndRoot(
             player.getUUID().toString(),
@@ -621,9 +795,22 @@ public final class EntitlementManager {
             System.currentTimeMillis()
         );
         if (active.isEmpty()) {
-            return base;
+            return dispatcher.parse(reader, source);
         }
-        return base.withPermission(Commands.LEVEL_OWNERS);
+        CommandNode<CommandSourceStack> rootNode = findRootNode(dispatcher.getRoot(), norm.root());
+        if (rootNode == null) {
+            return dispatcher.parse(reader, source.withPermission(Commands.LEVEL_OWNERS));
+        }
+        Set<CommandNode<?>> allowedNodes = BrigadierRequirementBypass.ensureSubtreeWrapped(
+            rootNode,
+            EntitlementManager::extractPlayerUuid
+        );
+        return BrigadierRequirementBypass.runWithBypass(
+            player.getUUID(),
+            Commands.LEVEL_OWNERS,
+            allowedNodes,
+            () -> dispatcher.parse(reader, source.withPermission(Commands.LEVEL_OWNERS))
+        );
     }
 
     private static final class HttpHandlerImpl implements HelperHttpServer.EntitlementHandler {

@@ -6,7 +6,8 @@
   "refmap": "howtogo.refmap.json",
   "mixins": [
     "CommandsMixin",
-    "ServerGamePacketListenerImplMixin"
+    "ServerGamePacketListenerImplMixin",
+    "ServerPlayerMixin"
   ],
   "injectors": {
     "defaultRequire": 1

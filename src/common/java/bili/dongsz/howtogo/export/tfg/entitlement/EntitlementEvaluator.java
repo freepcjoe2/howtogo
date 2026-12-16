@@ -1,10 +1,14 @@
 package bili.dongsz.howtogo.export.tfg.entitlement;
 
 import java.util.List;
+import java.util.stream.Collectors;
 
 /**
  * Pure-Java implementation of Section 5.3 deterministic entitlement evaluation,
  * fallthrough, scoped elevation, and transactional commit/rollback.
+ * <p>
+ * Note: Declarative {@code conditions} on the wire are informational/audit metadata only;
+ * TFG Online pre-compiles all conditions into {@code script_js}, which is the single evaluation path.
  */
 public final class EntitlementEvaluator {
 
@@ -14,7 +18,10 @@ public final class EntitlementEvaluator {
         DENIED
     }
 
-    public record DispatchOutcome(int commandResult, Exception thrownException) {
+    public record DispatchOutcome(int commandResult, Exception thrownException, String parseDiagnostics) {
+        public DispatchOutcome(int commandResult, Exception thrownException) {
+            this(commandResult, thrownException, null);
+        }
     }
 
     @FunctionalInterface
@@ -77,21 +84,25 @@ public final class EntitlementEvaluator {
             return EvaluationResult.noCandidates();
         }
 
+        String candidateSummary = candidates.stream()
+            .map(c -> c.id() + "(p=" + c.priority() + ",perm=" + c.grantPermissionLevel() + ")")
+            .collect(Collectors.joining(","));
+        audit(context, null, "candidates_matched", "candidates=[" + candidateSummary + "]");
+
         for (EntitlementModels.EntitlementRecord ent : candidates) {
             EntitlementModels.TransactionalDiffBuffer diffBuffer = new EntitlementModels.TransactionalDiffBuffer(ent);
 
-            EntitlementConditionEvaluator.ConditionOutcome condOutcome =
-                EntitlementConditionEvaluator.evaluateAll(ent.conditions(), context, diffBuffer);
-            if (!condOutcome.ok()) {
-                audit(context, ent.id(), "candidate_rejected", condOutcome.failureReason());
-                continue;
-            }
-
             EntitlementModels.ScriptEvaluationResult scriptRes = EntitlementModels.ScriptEvaluationResult.allowed();
-            if (ent.scriptJs() != null && !ent.scriptJs().isBlank()) {
+            boolean hasScript = ent.scriptJs() != null && !ent.scriptJs().isBlank();
+            if (hasScript) {
                 scriptRes = scriptRuntime.evaluate(ent, context, diffBuffer);
                 if (!scriptRes.ok()) {
-                    audit(context, ent.id(), "candidate_rejected", scriptRes.reason());
+                    audit(
+                        context,
+                        ent.id(),
+                        "candidate_rejected",
+                        "scriptHash=" + ent.scriptHash() + " reason=" + scriptRes.reason()
+                    );
                     continue;
                 }
             }
@@ -119,19 +130,20 @@ public final class EntitlementEvaluator {
             }
 
             DispatchOutcome dispatch = executor.execute(effectivePerm);
+            String dispatchDiag = "scriptRan=" + hasScript
+                + " effectivePerm=" + effectivePerm
+                + " deductOn=" + ent.deductOn()
+                + " result=" + dispatch.commandResult()
+                + (dispatch.parseDiagnostics() != null ? " parse=[" + dispatch.parseDiagnostics() + "]" : "")
+                + (dispatch.thrownException() != null
+                    ? " ex=" + dispatch.thrownException().getClass().getSimpleName() + ":" + dispatch.thrownException().getMessage()
+                    : "");
 
             if (!attemptMode) {
                 if (dispatch.thrownException() == null && dispatch.commandResult() > 0) {
                     depleted = commitAndPush(ent.id(), diffBuffer, context.nowUtcMs());
                 } else {
-                    audit(
-                        context,
-                        ent.id(),
-                        "rolled_back",
-                        dispatch.thrownException() != null
-                            ? dispatch.thrownException().getMessage()
-                            : "command returned " + dispatch.commandResult()
-                    );
+                    audit(context, ent.id(), "rolled_back", dispatchDiag);
                     return EvaluationResult.executed(
                         ent.id(),
                         false,
@@ -141,7 +153,12 @@ public final class EntitlementEvaluator {
                 }
             }
 
-            audit(context, ent.id(), "authorized", scriptRes.reason());
+            audit(
+                context,
+                ent.id(),
+                "authorized",
+                dispatchDiag + (scriptRes.reason() != null ? " scriptReason=" + scriptRes.reason() : "")
+            );
             return EvaluationResult.executed(
                 ent.id(),
                 depleted,
@@ -150,6 +167,7 @@ public final class EntitlementEvaluator {
             );
         }
 
+        audit(context, null, "denied", "all candidates rejected for /" + context.command());
         return EvaluationResult.denied();
     }
 

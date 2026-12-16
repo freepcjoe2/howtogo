@@ -6,6 +6,12 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.ParseResults;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.builder.RequiredArgumentBuilder;
+import com.mojang.brigadier.tree.CommandNode;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -23,6 +29,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -263,53 +271,147 @@ class EntitlementSystemTest {
     }
 
     @Test
-    void declarativeConditionsEvaluateAllNineTypes() {
+    void conditionsMetadataIsNotDoubleEvaluatedInJava(@TempDir Path tempDir) {
+        EntitlementStore store = new EntitlementStore(tempDir);
+        store.start();
+        RhinoEntitlementEngine rhino = new RhinoEntitlementEngine();
+        EntitlementEvaluator evaluator = new EntitlementEvaluator(store, rhino, null, null);
+
         String uuid = "550e8400-e29b-41d4-a716-446655440000";
-        EntitlementModels.PlayerSnapshot player = new EntitlementModels.PlayerSnapshot(
-            uuid, "Steve", "minecraft:overworld", 0, 64, 0, "survival", List.of("vip", "builder"), false
+        List<EntitlementModels.EntitlementCondition> metadataConds = List.of(
+            cond("{\"type\":\"cooldown\",\"seconds\":10}"),
+            cond("{\"type\":\"sliding_window\",\"limit\":2,\"window_seconds\":15}")
         );
-        EntitlementModels.WorldSnapshot nightClear = new EntitlementModels.WorldSnapshot(
-            18000L, 100000L, false, true, false, false
-        );
-        EntitlementModels.ExecutionContext ctx = new EntitlementModels.ExecutionContext(
-            "tp @s 10 64 10", "tp", List.of("@s", "10", "64", "10"), 1_765_843_200_000L, player, nightClear, List.of()
-        );
-
-        List<EntitlementModels.EntitlementCondition> conds = List.of(
-            cond("{\"type\":\"regex\",\"pattern\":\"^tp\\\\s+@s\",\"flags\":\"i\"}"),
-            cond("{\"type\":\"exact\",\"commands\":[\"tp @s 10 64 10\"]}"),
-            cond("{\"type\":\"arg_count\",\"min\":4,\"max\":4}"),
-            cond("{\"type\":\"world_time\",\"mode\":\"range\",\"range\":[13000,6000]}"),
-            cond("{\"type\":\"weather\",\"allowed\":\"clear\"}"),
-            cond("{\"type\":\"dimension\",\"dimensions\":[\"minecraft:overworld\"]}"),
-            cond("{\"type\":\"player_tags\",\"requiredAll\":[\"vip\"],\"requiredAny\":[\"builder\",\"admin\"]}"),
-            cond("{\"type\":\"cooldown\",\"seconds\":30}"),
-            cond("{\"type\":\"sliding_window\",\"limit\":2,\"window_seconds\":60}")
-        );
-
+        // Compiled script_js matching TFG Online's compiler output (writes cond_cooldown_0 & cond_window_0)
+        String compiledScript = """
+            function evaluate(ctx) {
+              var lastCd = ctx.entitlement.getCustomData("cond_cooldown_0");
+              if (typeof lastCd === "number" && ctx.nowUtcMs - lastCd < 10000) {
+                return { ok: false, reason: "Cooldown active" };
+              }
+              ctx.entitlement.setCustomData("cond_cooldown_0", ctx.nowUtcMs);
+              return { ok: true };
+            }
+            """;
         EntitlementModels.EntitlementRecord rec = sampleEntitlement(
-            "ent-cond", uuid, List.of("tp"), 100, 2, "success", 5, conds, null
+            "ent-gamemode", uuid, List.of("gamemode"), 100, 2, "success", 5, metadataConds, compiledScript
         );
-        EntitlementModels.TransactionalDiffBuffer buf1 = new EntitlementModels.TransactionalDiffBuffer(rec);
-        assertTrue(EntitlementConditionEvaluator.evaluateAll(conds, ctx, buf1).ok());
+        store.upsert(rec);
 
-        // Apply delta and test cooldown rejection on immediate second attempt
-        EntitlementModels.EntitlementDelta delta = buf1.buildDelta("ent-cond", ctx.nowUtcMs());
-        EntitlementModels.EntitlementRecord updated = rec.withUpdates(
-            5,
-            EntitlementModels.applyCustomDataPatch(rec.customData(), delta.customDataPatch()),
-            null,
-            1,
-            delta.timestampUtc()
+        EntitlementModels.PlayerSnapshot player = new EntitlementModels.PlayerSnapshot(
+            uuid, "Steve", "minecraft:overworld", 0, 64, 0, "survival", List.of(), false
         );
+        EntitlementModels.WorldSnapshot world = new EntitlementModels.WorldSnapshot(
+            6000L, 6000L, true, false, false, false
+        );
+
+        long t0 = 1_765_843_200_000L;
+        EntitlementModels.ExecutionContext ctx1 = new EntitlementModels.ExecutionContext(
+            "gamemode creative", "gamemode", List.of("creative"), t0, player, world, List.of(rec)
+        );
+        EntitlementEvaluator.EvaluationResult res1 = evaluator.evaluateAndExecute(
+            ctx1,
+            perm -> new EntitlementEvaluator.DispatchOutcome(1, null, "ok")
+        );
+        assertEquals(EntitlementEvaluator.Status.EXECUTED, res1.status());
+
+        EntitlementModels.EntitlementRecord after1 = store.getById("ent-gamemode");
+        assertEquals(4, after1.remainingUses());
+        assertTrue(after1.customData().containsKey("cond_cooldown_0"));
+        assertFalse(after1.customData().containsKey("_tfg_cooldown_last_ms"));
+        assertFalse(after1.customData().containsKey("_tfg_window_timestamps"));
+
+        // Immediate second attempt 2s later is rejected by Rhino's cond_cooldown_0 (not double-counted)
         EntitlementModels.ExecutionContext ctx2 = new EntitlementModels.ExecutionContext(
-            "tp @s 10 64 10", "tp", List.of("@s", "10", "64", "10"), 1_765_843_210_000L, player, nightClear, List.of()
+            "gamemode survival", "gamemode", List.of("survival"), t0 + 2_000L, player, world, List.of(after1)
         );
-        EntitlementModels.TransactionalDiffBuffer buf2 = new EntitlementModels.TransactionalDiffBuffer(updated);
-        EntitlementConditionEvaluator.ConditionOutcome fail =
-            EntitlementConditionEvaluator.evaluateAll(conds, ctx2, buf2);
-        assertFalse(fail.ok());
-        assertTrue(fail.failureReason().contains("Cooldown"));
+        EntitlementEvaluator.EvaluationResult res2 = evaluator.evaluateAndExecute(
+            ctx2,
+            perm -> new EntitlementEvaluator.DispatchOutcome(1, null, "ok")
+        );
+        assertEquals(EntitlementEvaluator.Status.DENIED, res2.status());
+        assertEquals(4, store.getById("ent-gamemode").remainingUses());
+        store.stop();
+    }
+
+    @Test
+    void brigadierRequirementBypassEnablesCustomRequiresCommandsWithoutLeakingToOtherCommands() throws Exception {
+        record TestSource(UUID uuid, int perm, boolean hasRankFlag) {
+            TestSource withPerm(int p) {
+                return new TestSource(uuid, p, hasRankFlag);
+            }
+        }
+
+        UUID playerUuid = UUID.fromString("550e8400-e29b-41d4-a716-446655440000");
+        UUID otherUuid = UUID.fromString("660e8400-e29b-41d4-a716-446655440000");
+
+        CommandDispatcher<TestSource> dispatcher = new CommandDispatcher<>();
+        dispatcher.register(
+            LiteralArgumentBuilder.<TestSource>literal("home")
+                .requires(s -> false) // simulates FTB Essentials / FTB Ranks custom predicate
+                .executes(c -> 1)
+                .then(LiteralArgumentBuilder.<TestSource>literal("set")
+                    .requires(s -> false)
+                    .executes(c -> 2))
+        );
+        dispatcher.register(
+            LiteralArgumentBuilder.<TestSource>literal("gamemode")
+                .requires(s -> s.perm() >= 2 && s.hasRankFlag())
+                .then(RequiredArgumentBuilder.<TestSource, String>argument("mode", StringArgumentType.word())
+                    .executes(c -> 1))
+        );
+        dispatcher.register(
+            LiteralArgumentBuilder.<TestSource>literal("secret")
+                .requires(s -> false)
+                .executes(c -> 1)
+        );
+
+        TestSource nonOp = new TestSource(playerUuid, 0, false);
+        TestSource otherNonOp = new TestSource(otherUuid, 0, false);
+
+        // Without bypass, both /home and /gamemode (even with perm=2) fail because of custom predicates
+        assertFalse(dispatcher.getRoot().getChild("home").canUse(nonOp));
+        assertFalse(dispatcher.getRoot().getChild("gamemode").canUse(nonOp.withPerm(2)));
+
+        // Wrap /home and /gamemode subtrees
+        Set<CommandNode<?>> homeNodes = BrigadierRequirementBypass.ensureSubtreeWrapped(
+            dispatcher.getRoot().getChild("home"), TestSource::uuid
+        );
+        Set<CommandNode<?>> gamemodeNodes = BrigadierRequirementBypass.ensureSubtreeWrapped(
+            dispatcher.getRoot().getChild("gamemode"), TestSource::uuid
+        );
+
+        // Inside /home bypass: /home and /home set parse & execute, /secret and other players stay denied
+        int homeResult = BrigadierRequirementBypass.runWithBypass(playerUuid, 2, homeNodes, () -> {
+            assertEquals(2, BrigadierRequirementBypass.getScopedPermissionLevel(playerUuid));
+            assertFalse(dispatcher.getRoot().getChild("secret").canUse(nonOp));
+            assertFalse(dispatcher.getRoot().getChild("home").canUse(otherNonOp));
+            try {
+                ParseResults<TestSource> p1 = dispatcher.parse("home", nonOp.withPerm(2));
+                assertNotNull(p1.getContext().getCommand());
+                int r1 = dispatcher.execute(p1);
+                ParseResults<TestSource> p2 = dispatcher.parse("home set", nonOp.withPerm(2));
+                int r2 = dispatcher.execute(p2);
+                return r1 + r2;
+            } catch (Exception err) {
+                throw new RuntimeException(err);
+            }
+        });
+        assertEquals(3, homeResult);
+        assertNull(BrigadierRequirementBypass.getScopedPermissionLevel(playerUuid));
+        assertFalse(dispatcher.getRoot().getChild("home").canUse(nonOp));
+
+        // Inside /gamemode bypass: /gamemode creative parses & executes
+        int gmResult = BrigadierRequirementBypass.runWithBypass(playerUuid, 2, gamemodeNodes, () -> {
+            try {
+                ParseResults<TestSource> p = dispatcher.parse("gamemode creative", nonOp.withPerm(2));
+                return dispatcher.execute(p);
+            } catch (Exception err) {
+                throw new RuntimeException(err);
+            }
+        });
+        assertEquals(1, gmResult);
+        assertFalse(dispatcher.getRoot().getChild("gamemode").canUse(nonOp.withPerm(2)));
     }
 
     @Test
