@@ -100,15 +100,49 @@ public final class EntitlementEvaluator {
             EntitlementModels.TransactionalDiffBuffer diffBuffer =
                 new EntitlementModels.TransactionalDiffBuffer(inst);
 
-            EntitlementModels.ScriptEvaluationResult scriptRes = EntitlementModels.ScriptEvaluationResult.allowed();
-            boolean hasScript = inst.scriptJs() != null && !inst.scriptJs().isBlank();
-            if (hasScript) {
-                scriptRes = scriptRuntime.evaluate(inst, matchedSlots, context, diffBuffer);
-                if (!scriptRes.ok()) {
-                    if (primaryDenial == null && scriptRes.denial() != null) {
-                        primaryDenial = scriptRes.denial();
+            // Phase 1: Per-entry control across matched slots
+            EntitlementModels.BundleEntrySlot authorizingSlot = null;
+            EntitlementModels.ScriptEvaluationResult entryRes = EntitlementModels.ScriptEvaluationResult.allowed();
+            for (EntitlementModels.BundleEntrySlot slot : matchedSlots) {
+                if (slot.scriptJs() != null && !slot.scriptJs().isBlank()) {
+                    EntitlementModels.TransactionalDiffBuffer slotBuf = diffBuffer.fork();
+                    EntitlementModels.ScriptEvaluationResult res =
+                        scriptRuntime.evaluateEntry(inst, slot, matchedSlots, context, slotBuf);
+                    if (res.ok()) {
+                        diffBuffer.adoptFrom(slotBuf);
+                        authorizingSlot = slot;
+                        entryRes = res;
+                        break;
                     }
-                    String denialDesc = scriptRes.denial() != null ? scriptRes.denial().message() : "rejected";
+                    if (primaryDenial == null && res.denial() != null) {
+                        primaryDenial = res.denial();
+                    }
+                    String denialDesc = res.denial() != null ? res.denial().message() : "entry rejected";
+                    audit(
+                        context,
+                        inst.id(),
+                        "entry_rejected",
+                        "entry=" + slot.entryId() + " scriptHash=" + slot.scriptHash() + " reason=" + denialDesc
+                    );
+                } else {
+                    authorizingSlot = slot;
+                    break;
+                }
+            }
+            if (authorizingSlot == null) {
+                continue;
+            }
+
+            // Phase 2: Bundle-level control on the same transactional diffBuffer
+            EntitlementModels.ScriptEvaluationResult bundleRes = EntitlementModels.ScriptEvaluationResult.allowed();
+            boolean hasBundleScript = inst.scriptJs() != null && !inst.scriptJs().isBlank();
+            if (hasBundleScript) {
+                bundleRes = scriptRuntime.evaluate(inst, matchedSlots, context, diffBuffer);
+                if (!bundleRes.ok()) {
+                    if (primaryDenial == null && bundleRes.denial() != null) {
+                        primaryDenial = bundleRes.denial();
+                    }
+                    String denialDesc = bundleRes.denial() != null ? bundleRes.denial().message() : "rejected";
                     audit(
                         context,
                         inst.id(),
@@ -119,7 +153,7 @@ public final class EntitlementEvaluator {
                 }
             }
 
-            // Default 1-use consumption for finite instances if script did not explicitly modify uses.
+            // Default 1-use consumption for finite instances if neither entry nor bundle modified uses.
             if (inst.remainingUses() != null && !diffBuffer.isUsesModified()) {
                 if (!diffBuffer.consumeUse(1)) {
                     if (primaryDenial == null) {
@@ -132,16 +166,22 @@ public final class EntitlementEvaluator {
                 }
             }
 
-            Integer effectivePerm = scriptRes.hasGrantPermissionLevelOverride()
-                ? scriptRes.grantPermissionLevel()
-                : matchedSlots.get(0).grantPermissionLevelOrDefault(2);
+            Integer effectivePerm = bundleRes.hasGrantPermissionLevelOverride()
+                ? bundleRes.grantPermissionLevel()
+                : (entryRes.hasGrantPermissionLevelOverride()
+                    ? entryRes.grantPermissionLevel()
+                    : authorizingSlot.grantPermissionLevelOrDefault(2));
             if (effectivePerm != null) {
                 effectivePerm = Math.max(0, Math.min(4, effectivePerm));
             }
 
-            String effectiveDeductOn = scriptRes.deductOnOverride() != null
-                ? scriptRes.deductOnOverride()
-                : inst.deductOn();
+            String effectiveDeductOn = bundleRes.deductOnOverride() != null
+                ? bundleRes.deductOnOverride()
+                : (entryRes.deductOnOverride() != null
+                    ? entryRes.deductOnOverride()
+                    : (authorizingSlot.deductOn() != null && !authorizingSlot.deductOn().isBlank()
+                        ? authorizingSlot.deductOn()
+                        : inst.deductOn()));
             boolean attemptMode = "attempt".equalsIgnoreCase(effectiveDeductOn);
             boolean depleted = false;
 
@@ -150,7 +190,7 @@ public final class EntitlementEvaluator {
             }
 
             DispatchOutcome dispatch = executor.execute(effectivePerm);
-            String dispatchDiag = "scriptRan=" + hasScript
+            String dispatchDiag = "scriptRan=" + (hasBundleScript || (authorizingSlot.scriptJs() != null && !authorizingSlot.scriptJs().isBlank()))
                 + " effectivePerm=" + effectivePerm
                 + " deductOn=" + effectiveDeductOn
                 + " result=" + dispatch.commandResult()
@@ -195,9 +235,9 @@ public final class EntitlementEvaluator {
         if (!diffBuffer.hasMutations()) {
             return false;
         }
-        if (inst.scriptJs() != null && !inst.scriptJs().isBlank()) {
-            EntitlementModels.EntitlementRecord preview = diffBuffer.previewRecord(inst, nowUtcMs);
-            List<JsonObject> displaySnap = scriptRuntime.evaluateDisplay(preview, nowUtcMs);
+        EntitlementModels.EntitlementRecord preview = diffBuffer.previewRecord(inst, nowUtcMs);
+        List<JsonObject> displaySnap = scriptRuntime.evaluateCombinedDisplay(preview, nowUtcMs);
+        if (!displaySnap.isEmpty()) {
             diffBuffer.setDisplaySnapshot(displaySnap);
         }
         boolean depleted = store.commitExecutionDelta(inst.id(), diffBuffer, nowUtcMs);

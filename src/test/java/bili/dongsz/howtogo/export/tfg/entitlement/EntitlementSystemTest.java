@@ -504,6 +504,112 @@ class EntitlementSystemTest {
     }
 
     @Test
+    void evaluatorRunsPerEntryAndBundleScriptsTogetherWithAtomicRollbackAndCombinedDisplay(@TempDir Path tempDir) {
+        EntitlementStore store = new EntitlementStore(tempDir);
+        store.start();
+        RhinoEntitlementEngine rhino = new RhinoEntitlementEngine();
+        EntitlementEvaluator evaluator = new EntitlementEvaluator(store, rhino, null, null);
+
+        String uuid = "550e8400-e29b-41d4-a716-446655440000";
+        String entryScript = """
+            var entry = {
+              authorize: function(ctx) {
+                if (ctx.action.args.length === 0) {
+                  return { ok: false, denial: { message: "Entry requires a home name", code: "ENTRY_ARGS", tone: "warning" } };
+                }
+                ctx.instance.state["__entry_" + ctx.entry.slotId + "_last"] = ctx.action.args[0];
+                return { ok: true };
+              },
+              display: function(ctx) {
+                return [{ type: "sliding_window", id: "entry-win", label: "Home Entry", status: "available", nextRenewalAt: null }];
+              }
+            };
+            """;
+        String bundleScript = """
+            var bundle = {
+              authorize: function(ctx) {
+                if (ctx.instance.state.quota < 10) {
+                  return { ok: false, denial: { message: "Bundle quota exhausted", code: "BUNDLE_QUOTA", tone: "error" } };
+                }
+                ctx.instance.state.quota = ctx.instance.state.quota - 10;
+                return { ok: true };
+              },
+              display: function(ctx) {
+                return [{ type: "percentage", id: "bundle-quota", label: "Bundle Quota", value: ctx.instance.state.quota }];
+              }
+            };
+            """;
+
+        EntitlementModels.BundleEntrySlot entrySlot = new EntitlementModels.BundleEntrySlot(
+            0,
+            "slot-home",
+            "cmd-home",
+            "Home",
+            "command",
+            "success",
+            entryScript,
+            "entry-hash-home",
+            2,
+            Map.of("rootCommands", List.of("home"), "grantPermissionLevel", 2),
+            Map.of()
+        );
+
+        EntitlementModels.EntitlementRecord inst = sampleBundleInstance(
+            "inst-combo",
+            uuid,
+            100,
+            "success",
+            null,
+            Map.of("quota", 50),
+            List.of(entrySlot),
+            bundleScript
+        );
+        store.upsert(inst);
+
+        EntitlementModels.PlayerSnapshot player = new EntitlementModels.PlayerSnapshot(
+            uuid, "Steve", "minecraft:overworld", 0, 64, 0, "survival", List.of(), false
+        );
+        EntitlementModels.WorldSnapshot world = new EntitlementModels.WorldSnapshot(
+            1000L, 1000L, true, false, false, false
+        );
+
+        // 1. Entry denial blocks execution before bundle runs
+        EntitlementModels.ExecutionContext badArgsCtx = new EntitlementModels.ExecutionContext(
+            "home", "home", List.of(), 1_765_843_200_000L, player, world, List.of(inst)
+        );
+        EntitlementEvaluator.EvaluationResult entryDenied = evaluator.evaluateAndExecute(
+            badArgsCtx, perm -> new EntitlementEvaluator.DispatchOutcome(1, null)
+        );
+        assertEquals(EntitlementEvaluator.Status.DENIED, entryDenied.status());
+        assertEquals("Entry requires a home name", entryDenied.denial().message());
+        assertEquals(50, store.getById("inst-combo").state().get("quota"));
+
+        // 2. Both entry & bundle authorize, but command fails (result=0) -> atomic rollback of both
+        EntitlementModels.ExecutionContext validCtx = new EntitlementModels.ExecutionContext(
+            "home base", "home", List.of("base"), 1_765_843_200_000L, player, world, List.of(inst)
+        );
+        EntitlementEvaluator.EvaluationResult failedCmd = evaluator.evaluateAndExecute(
+            validCtx, perm -> new EntitlementEvaluator.DispatchOutcome(0, null)
+        );
+        assertEquals(EntitlementEvaluator.Status.EXECUTED, failedCmd.status());
+        assertEquals(50, store.getById("inst-combo").state().get("quota"));
+        assertFalse(store.getById("inst-combo").state().containsKey("__entry_slot-home_last"));
+
+        // 3. Command succeeds -> both entry & bundle mutations commit + combined display has 2 widgets
+        EntitlementEvaluator.EvaluationResult okCmd = evaluator.evaluateAndExecute(
+            validCtx, perm -> new EntitlementEvaluator.DispatchOutcome(1, null)
+        );
+        assertEquals(EntitlementEvaluator.Status.EXECUTED, okCmd.status());
+        assertEquals(40, store.getById("inst-combo").state().get("quota"));
+        assertEquals("base", store.getById("inst-combo").state().get("__entry_slot-home_last"));
+        EntitlementModels.EntitlementDelta emitted = store.peekOutbox(1).get(0);
+        assertNotNull(emitted.displaySnapshot());
+        assertEquals(2, emitted.displaySnapshot().size());
+
+        store.stop();
+    }
+
+    @Test
     void helperHttpServerAndDeltaPusherRoundTripOverEncryptedV4(@TempDir Path tempDir) throws Exception {
         EntitlementStore store = new EntitlementStore(tempDir);
         store.start();
@@ -518,7 +624,7 @@ class EntitlementSystemTest {
         };
 
         HelperHttpServer srv = new HelperHttpServer("127.0.0.1", 0, secret, 60, minimalProvider);
-        srv.setModVersion("0.4.7");
+        srv.setModVersion("0.4.8");
         srv.setEntitlementHandler(new HelperHttpServer.EntitlementHandler() {
             @Override
             public HelperHttpServer.EntitlementHttpResponse onUpsert(JsonObject payload) {

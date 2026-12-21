@@ -850,7 +850,7 @@ public final class EntitlementManager {
                 EntitlementScriptRuntime rt = scriptRuntime;
                 if (rt != null) {
                     JsonArray displayArr = new JsonArray();
-                    for (JsonObject el : rt.evaluateDisplay(stored, System.currentTimeMillis())) {
+                    for (JsonObject el : rt.evaluateCombinedDisplay(stored, System.currentTimeMillis())) {
                         displayArr.add(el);
                     }
                     res.add("display_snapshot", displayArr);
@@ -1038,7 +1038,7 @@ public final class EntitlementManager {
                     continue;
                 }
                 JsonArray arr = new JsonArray();
-                for (JsonObject el : rt.evaluateDisplay(inst, nowMs)) {
+                for (JsonObject el : rt.evaluateCombinedDisplay(inst, nowMs)) {
                     arr.add(el);
                 }
                 displays.add(inst.id(), arr);

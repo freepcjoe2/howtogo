@@ -40,9 +40,24 @@ public final class EntitlementModels {
         String entryId,
         String name,
         String type,
+        String deductOn,
+        String scriptJs,
+        String scriptHash,
+        int scriptApiVersion,
         Map<String, Object> metadata,
         Map<String, Object> slotMetadata
     ) {
+        public BundleEntrySlot(
+            int slotIndex,
+            String slotId,
+            String entryId,
+            String name,
+            String type,
+            Map<String, Object> metadata,
+            Map<String, Object> slotMetadata
+        ) {
+            this(slotIndex, slotId, entryId, name, type, null, null, null, 2, metadata, slotMetadata);
+        }
         public List<String> commandRoots() {
             if (!"command".equalsIgnoreCase(type) || metadata == null) {
                 return List.of();
@@ -81,6 +96,10 @@ public final class EntitlementModels {
             obj.addProperty("entry_id", entryId);
             obj.addProperty("name", name);
             obj.addProperty("type", type);
+            addNullableString(obj, "deduct_on", deductOn);
+            addNullableString(obj, "script_js", scriptJs);
+            addNullableString(obj, "script_hash", scriptHash);
+            obj.addProperty("script_api_version", scriptApiVersion);
             obj.add("metadata", mapToJsonObject(metadata));
             obj.add("slot_metadata", mapToJsonObject(slotMetadata));
             return obj;
@@ -92,6 +111,13 @@ public final class EntitlementModels {
             String entryId = requireNonBlankString(obj, "entry_id");
             String name = optStringOrDefault(obj, "name", entryId);
             String type = optStringOrDefault(obj, "type", "command").toLowerCase(Locale.ROOT);
+            String deductOnRaw = optString(obj, "deduct_on");
+            String deductOn = deductOnRaw != null
+                ? ("attempt".equalsIgnoreCase(deductOnRaw) ? "attempt" : "success")
+                : null;
+            String scriptJs = optString(obj, "script_js");
+            String scriptHash = optString(obj, "script_hash");
+            int scriptApiVersion = optInt(obj, "script_api_version", 2);
             Map<String, Object> metadata = obj.has("metadata") && obj.get("metadata").isJsonObject()
                 ? jsonObjectToMap(obj.getAsJsonObject("metadata"))
                 : Map.of();
@@ -104,6 +130,10 @@ public final class EntitlementModels {
                 entryId,
                 name,
                 type,
+                deductOn,
+                scriptJs,
+                scriptHash,
+                scriptApiVersion,
                 Collections.unmodifiableMap(metadata),
                 Collections.unmodifiableMap(slotMetadata)
             );
@@ -479,6 +509,37 @@ public final class EntitlementModels {
             this.stagedRemainingUses = record.remainingUses();
             this.initialState = deepCopyMap(record.state());
             this.workingState = deepCopyMap(record.state());
+        }
+
+        public TransactionalDiffBuffer fork() {
+            TransactionalDiffBuffer copy = new TransactionalDiffBuffer(
+                this.initialRemainingUses,
+                this.stagedRemainingUses,
+                this.usesModified,
+                this.initialState,
+                this.workingState
+            );
+            return copy;
+        }
+
+        public void adoptFrom(TransactionalDiffBuffer child) {
+            this.stagedRemainingUses = child.stagedRemainingUses;
+            this.usesModified = !equalsNullable(this.initialRemainingUses, this.stagedRemainingUses);
+            this.workingState = deepCopyMap(child.workingState);
+        }
+
+        private TransactionalDiffBuffer(
+            Integer initialRemainingUses,
+            Integer stagedRemainingUses,
+            boolean usesModified,
+            Map<String, Object> initialState,
+            Map<String, Object> workingState
+        ) {
+            this.initialRemainingUses = initialRemainingUses;
+            this.stagedRemainingUses = stagedRemainingUses;
+            this.usesModified = usesModified;
+            this.initialState = deepCopyMap(initialState);
+            this.workingState = deepCopyMap(workingState);
         }
 
         public Integer getRemainingUses() {

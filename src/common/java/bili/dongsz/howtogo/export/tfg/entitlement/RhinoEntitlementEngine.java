@@ -131,6 +131,141 @@ public final class RhinoEntitlementEngine implements EntitlementScriptRuntime {
     }
 
     @Override
+    public EntitlementModels.ScriptEvaluationResult evaluateEntry(
+        EntitlementModels.EntitlementRecord instance,
+        EntitlementModels.BundleEntrySlot slot,
+        List<EntitlementModels.BundleEntrySlot> matchedSlots,
+        EntitlementModels.ExecutionContext context,
+        EntitlementModels.TransactionalDiffBuffer diffBuffer
+    ) {
+        String scriptJs = slot.scriptJs();
+        if (scriptJs == null || scriptJs.isBlank()) {
+            return EntitlementModels.ScriptEvaluationResult.allowed();
+        }
+        String cacheKey = (slot.scriptHash() != null && !slot.scriptHash().isBlank())
+            ? slot.scriptHash().trim()
+            : sha256Hex(scriptJs);
+
+        SandboxedContext cx = new SandboxedContext(maxInstructions, maxWallNanos);
+        try {
+            ScriptableObject scope = cx.initSafeStandardObjects();
+            stripJavaReflectionGlobals(scope, cx);
+
+            Script compiled = compiledCache.get(cacheKey);
+            if (compiled == null) {
+                compiled = cx.compileString(scriptJs, "entry-" + slot.entryId() + ".js", 1, null);
+                compiledCache.put(cacheKey, compiled);
+            }
+
+            compiled.exec(cx, scope);
+
+            Object handlerObj = ScriptableObject.getProperty(scope, "entry", cx);
+            if (!(handlerObj instanceof Scriptable) || Undefined.isUndefined(handlerObj)) {
+                handlerObj = ScriptableObject.getProperty(scope, "bundle", cx);
+            }
+            if (!(handlerObj instanceof Scriptable handlerScriptable) || Undefined.isUndefined(handlerObj)) {
+                return EntitlementModels.ScriptEvaluationResult.denied("Entry script does not define `entry`");
+            }
+            Object authFnObj = ScriptableObject.getProperty(handlerScriptable, "authorize", cx);
+            if (!(authFnObj instanceof Function authFn)) {
+                return EntitlementModels.ScriptEvaluationResult.denied("`entry.authorize` must be a function");
+            }
+
+            Scriptable jsInstance = buildJsInstanceHandle(cx, scope, instance, diffBuffer);
+            Scriptable jsCtx = buildJsAuthorizeContext(
+                cx, scope, instance, matchedSlots, context, jsInstance
+            );
+            putProp(cx, jsCtx, "entry", slotToJs(cx, scope, slot));
+
+            Object rawResult = authFn.call(cx, scope, handlerScriptable, new Object[]{jsCtx});
+            EntitlementModels.ScriptEvaluationResult evalRes = parseEvaluationResult(cx, rawResult);
+
+            if (evalRes.ok()) {
+                Object liveStateObj = ScriptableObject.getProperty(jsInstance, "state", cx);
+                Object javaState = jsToJava(cx, liveStateObj, 0);
+                if (javaState instanceof Map<?, ?> map) {
+                    Map<String, Object> nextState = new LinkedHashMap<>();
+                    for (Map.Entry<?, ?> e : map.entrySet()) {
+                        if (e.getKey() != null) {
+                            nextState.put(String.valueOf(e.getKey()), e.getValue());
+                        }
+                    }
+                    diffBuffer.replaceState(nextState);
+                }
+            }
+            return evalRes;
+        } catch (ScriptBudgetExceededError err) {
+            return EntitlementModels.ScriptEvaluationResult.denied(err.getMessage());
+        } catch (Throwable err) {
+            String msg = err.getMessage();
+            return EntitlementModels.ScriptEvaluationResult.denied(
+                "Entry script error: " + (msg != null && !msg.isBlank() ? msg : err.getClass().getSimpleName())
+            );
+        }
+    }
+
+    @Override
+    public List<JsonObject> evaluateEntryDisplay(
+        EntitlementModels.EntitlementRecord instance,
+        EntitlementModels.BundleEntrySlot slot,
+        long nowUtcMs
+    ) {
+        String scriptJs = slot.scriptJs();
+        if (scriptJs == null || scriptJs.isBlank()) {
+            return List.of();
+        }
+        String cacheKey = (slot.scriptHash() != null && !slot.scriptHash().isBlank())
+            ? slot.scriptHash().trim()
+            : sha256Hex(scriptJs);
+
+        SandboxedContext cx = new SandboxedContext(maxInstructions, maxWallNanos);
+        try {
+            ScriptableObject scope = cx.initSafeStandardObjects();
+            stripJavaReflectionGlobals(scope, cx);
+
+            Script compiled = compiledCache.get(cacheKey);
+            if (compiled == null) {
+                compiled = cx.compileString(scriptJs, "entry-" + slot.entryId() + ".js", 1, null);
+                compiledCache.put(cacheKey, compiled);
+            }
+
+            compiled.exec(cx, scope);
+
+            Object handlerObj = ScriptableObject.getProperty(scope, "entry", cx);
+            if (!(handlerObj instanceof Scriptable handlerScriptable) || Undefined.isUndefined(handlerObj)) {
+                return List.of();
+            }
+            Object displayFnObj = ScriptableObject.getProperty(handlerScriptable, "display", cx);
+            if (!(displayFnObj instanceof Function displayFn)) {
+                return List.of();
+            }
+
+            Scriptable jsCtx = cx.newObject(scope);
+            putProp(cx, jsCtx, "nowUtcMs", (double) nowUtcMs);
+            putProp(cx, jsCtx, "entry", slotToJs(cx, scope, slot));
+
+            Scriptable jsInst = cx.newObject(scope);
+            putProp(cx, jsInst, "id", instance.id());
+            putProp(cx, jsInst, "bundleId", instance.bundleId());
+            putProp(cx, jsInst, "bundleName", instance.bundleName());
+            putProp(cx, jsInst, "remainingUses", instance.remainingUses());
+            putProp(cx, jsInst, "validFrom", instance.validFrom());
+            putProp(cx, jsInst, "validUntil", instance.validUntil());
+            putProp(cx, jsInst, "grantedBy", instance.grantedBy());
+            putProp(cx, jsInst, "entries", slotsToJsArray(cx, scope, instance.entries()));
+            putProp(cx, jsInst, "defaultState", javaToJs(cx, scope, instance.defaultState(), 0));
+            putProp(cx, jsInst, "state", javaToJs(cx, scope, instance.state(), 0));
+            putProp(cx, jsCtx, "instance", jsInst);
+
+            Object rawDisplay = displayFn.call(cx, scope, handlerScriptable, new Object[]{jsCtx});
+            Object javaDisplay = jsToJava(cx, rawDisplay, 0);
+            return EntitlementModels.sanitizeDisplayList(javaDisplay);
+        } catch (Throwable err) {
+            return List.of();
+        }
+    }
+
+    @Override
     public List<JsonObject> evaluateDisplay(
         EntitlementModels.EntitlementRecord instance,
         long nowUtcMs
