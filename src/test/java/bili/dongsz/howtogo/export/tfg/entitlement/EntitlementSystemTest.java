@@ -518,7 +518,7 @@ class EntitlementSystemTest {
         };
 
         HelperHttpServer srv = new HelperHttpServer("127.0.0.1", 0, secret, 60, minimalProvider);
-        srv.setModVersion("0.5.0");
+        srv.setModVersion("0.4.7");
         srv.setEntitlementHandler(new HelperHttpServer.EntitlementHandler() {
             @Override
             public HelperHttpServer.EntitlementHttpResponse onUpsert(JsonObject payload) {
