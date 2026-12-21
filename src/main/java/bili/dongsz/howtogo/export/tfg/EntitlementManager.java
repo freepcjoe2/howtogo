@@ -401,10 +401,20 @@ public final class EntitlementManager {
             return result.commandResult();
         }
 
-        // Uniform vanilla-style failure without leaking script/condition failure reasons.
-        player.sendSystemMessage(
-            Component.translatable("commands.help.failed").withStyle(ChatFormatting.RED)
-        );
+        // Structured denial message when provided by bundle script, otherwise uniform vanilla-style failure.
+        EntitlementModels.DenialFeedback denial = result.denial();
+        if (denial != null && denial.message() != null && !denial.message().isBlank()) {
+            ChatFormatting color = switch (denial.tone()) {
+                case "warning" -> ChatFormatting.GOLD;
+                case "info" -> ChatFormatting.AQUA;
+                default -> ChatFormatting.RED;
+            };
+            player.sendSystemMessage(Component.literal(denial.message()).withStyle(color));
+        } else {
+            player.sendSystemMessage(
+                Component.translatable("commands.help.failed").withStyle(ChatFormatting.RED)
+            );
+        }
         return 0;
     }
 
@@ -821,9 +831,9 @@ public final class EntitlementManager {
             if (s == null) {
                 return errorResponse(503, "ENTITLEMENTS_DISABLED", "Entitlement store is not active");
             }
-            JsonElement entEl = payload.get("entitlement");
+            JsonElement entEl = payload.has("instance") ? payload.get("instance") : payload.get("entitlement");
             if (entEl == null || !entEl.isJsonObject()) {
-                return errorResponse(400, "BAD_REQUEST", "Missing entitlement object");
+                return errorResponse(400, "BAD_REQUEST", "Missing instance object");
             }
             try {
                 EntitlementModels.EntitlementRecord rec =
@@ -837,6 +847,14 @@ public final class EntitlementManager {
                 res.addProperty("ok", true);
                 res.addProperty("id", stored.id());
                 res.addProperty("version", stored.version());
+                EntitlementScriptRuntime rt = scriptRuntime;
+                if (rt != null) {
+                    JsonArray displayArr = new JsonArray();
+                    for (JsonObject el : rt.evaluateDisplay(stored, System.currentTimeMillis())) {
+                        displayArr.add(el);
+                    }
+                    res.add("display_snapshot", displayArr);
+                }
                 return new HelperHttpServer.EntitlementHttpResponse(200, res);
             } catch (IllegalArgumentException err) {
                 return errorResponse(400, "VALIDATION_ERROR", err.getMessage());
@@ -881,9 +899,12 @@ public final class EntitlementManager {
                 return errorResponse(503, "ENTITLEMENTS_DISABLED", "Entitlement store is not active");
             }
             String grantId = optString(payload, "grant_id");
-            String entitlementId = optString(payload, "entitlement_id");
-            if (grantId == null || grantId.isBlank() || entitlementId == null || entitlementId.isBlank()) {
-                return errorResponse(400, "BAD_REQUEST", "Missing grant_id or entitlement_id");
+            String instanceId = optString(payload, "instance_id");
+            if (instanceId == null || instanceId.isBlank()) {
+                instanceId = optString(payload, "entitlement_id");
+            }
+            if (grantId == null || grantId.isBlank() || instanceId == null || instanceId.isBlank()) {
+                return errorResponse(400, "BAD_REQUEST", "Missing grant_id or instance_id");
             }
             if (!payload.has("delta") || !payload.get("delta").isJsonPrimitive()) {
                 return errorResponse(400, "BAD_REQUEST", "Missing integer delta");
@@ -891,18 +912,18 @@ public final class EntitlementManager {
             int delta = payload.get("delta").getAsInt();
             String ts = optString(payload, "timestamp_utc");
 
-            EntitlementStore.GrantResult grantRes = s.applyGrant(grantId.trim(), entitlementId.trim(), delta, ts);
+            EntitlementStore.GrantResult grantRes = s.applyGrant(grantId.trim(), instanceId.trim(), delta, ts);
             if (!grantRes.found()) {
-                return errorResponse(404, "NOT_FOUND", "Entitlement not found");
+                return errorResponse(404, "NOT_FOUND", "Entitlement instance not found");
             }
-            EntitlementModels.EntitlementRecord rec = s.getById(entitlementId.trim());
+            EntitlementModels.EntitlementRecord rec = s.getById(instanceId.trim());
             if (rec != null) {
                 syncPlayerCommandsByUuid(rec.targetPlayerUuid());
             }
             if (auditLogger != null) {
                 auditLogger.logSyncEvent(
                     "grant",
-                    "grant_id=" + grantId.trim() + " ent=" + entitlementId.trim() + " dup=" + grantRes.duplicate()
+                    "grant_id=" + grantId.trim() + " inst=" + instanceId.trim() + " dup=" + grantRes.duplicate()
                 );
             }
             JsonObject res = new JsonObject();
@@ -960,9 +981,9 @@ public final class EntitlementManager {
             if (s == null) {
                 return errorResponse(503, "ENTITLEMENTS_DISABLED", "Entitlement store is not active");
             }
-            JsonElement listEl = payload.get("entitlements");
+            JsonElement listEl = payload.has("instances") ? payload.get("instances") : payload.get("entitlements");
             if (listEl == null || !listEl.isJsonArray()) {
-                return errorResponse(400, "BAD_REQUEST", "Missing entitlements array");
+                return errorResponse(400, "BAD_REQUEST", "Missing instances array");
             }
             try {
                 List<EntitlementModels.EntitlementRecord> incoming = new ArrayList<>();
@@ -983,6 +1004,51 @@ public final class EntitlementManager {
             } catch (IllegalArgumentException err) {
                 return errorResponse(400, "VALIDATION_ERROR", err.getMessage());
             }
+        }
+
+        @Override
+        public HelperHttpServer.EntitlementHttpResponse onEvaluateDisplay(JsonObject payload) {
+            EntitlementStore s = store;
+            EntitlementScriptRuntime rt = scriptRuntime;
+            if (s == null || rt == null) {
+                return errorResponse(503, "ENTITLEMENTS_DISABLED", "Entitlement runtime is not active");
+            }
+            String rawUuid = optString(payload, "player_uuid");
+            if (rawUuid == null || rawUuid.isBlank()) {
+                return errorResponse(400, "BAD_REQUEST", "Missing player_uuid");
+            }
+            long nowMs = payload.has("now_utc_ms") && payload.get("now_utc_ms").isJsonPrimitive()
+                ? payload.get("now_utc_ms").getAsLong()
+                : System.currentTimeMillis();
+
+            java.util.Set<String> filterIds = null;
+            if (payload.has("instance_ids") && payload.get("instance_ids").isJsonArray()) {
+                filterIds = new java.util.HashSet<>();
+                for (JsonElement el : payload.getAsJsonArray("instance_ids")) {
+                    if (el != null && el.isJsonPrimitive()) {
+                        filterIds.add(el.getAsString());
+                    }
+                }
+            }
+
+            List<EntitlementModels.EntitlementRecord> active = s.getActiveInstancesForPlayer(rawUuid, nowMs);
+            JsonObject displays = new JsonObject();
+            for (EntitlementModels.EntitlementRecord inst : active) {
+                if (filterIds != null && !filterIds.contains(inst.id())) {
+                    continue;
+                }
+                JsonArray arr = new JsonArray();
+                for (JsonObject el : rt.evaluateDisplay(inst, nowMs)) {
+                    arr.add(el);
+                }
+                displays.add(inst.id(), arr);
+            }
+
+            JsonObject res = new JsonObject();
+            res.addProperty("ok", true);
+            res.addProperty("evaluated_at_ms", nowMs);
+            res.add("displays", displays);
+            return new HelperHttpServer.EntitlementHttpResponse(200, res);
         }
 
         private static HelperHttpServer.EntitlementHttpResponse errorResponse(int status, String code, String msg) {

@@ -45,7 +45,7 @@ import java.util.regex.Pattern;
  * with Bearer auth, CORS headers, ETag/304 conditional requests, disk snapshot caching, and periodic refresh.
  */
 public final class HelperHttpServer {
-    public static final int PROTOCOL_VERSION = 3;
+    public static final int PROTOCOL_VERSION = 4;
     public static final int MIN_CLIENT_PROTOCOL_VERSION = 2;
     public static final int MAX_CHAT_BODY_BYTES = 128 * 1024;
     public static final int MAX_CHAT_BATCH_SIZE = 50;
@@ -62,6 +62,7 @@ public final class HelperHttpServer {
         EntitlementHttpResponse onPullDeltas();
         EntitlementHttpResponse onAckDeltas(JsonObject payload);
         EntitlementHttpResponse onReconcile(JsonObject payload);
+        EntitlementHttpResponse onEvaluateDisplay(JsonObject payload);
     }
 
     @FunctionalInterface
@@ -866,7 +867,7 @@ public final class HelperHttpServer {
             || parseQueryParam(rawQuery, "token") != null
             || parseQueryParam(rawQuery, "secret") != null) {
             sendJson(exchange, 401, false,
-                "{\"ok\":false,\"error\":{\"code\":\"BEARER_NOT_ALLOWED\",\"message\":\"v3 entitlement endpoints require AES-256-GCM encrypted transport without Bearer tokens\"}}");
+                "{\"ok\":false,\"error\":{\"code\":\"BEARER_NOT_ALLOWED\",\"message\":\"v4 entitlement endpoints require AES-256-GCM encrypted transport without Bearer tokens\"}}");
             return;
         }
         if (!hasAuthToken()) {
@@ -886,7 +887,8 @@ public final class HelperHttpServer {
             || "/api/v1/entitlements/revoke".equals(path)
             || "/api/v1/entitlements/grants".equals(path)
             || "/api/v1/entitlements/deltas/ack".equals(path)
-            || "/api/v1/entitlements/reconcile".equals(path);
+            || "/api/v1/entitlements/reconcile".equals(path)
+            || "/api/v1/entitlements/display".equals(path);
         if (!isDeltasGet && !isKnownPost) {
             sendJson(exchange, 404, false,
                 "{\"ok\":false,\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"Route not found\"}}");
@@ -955,6 +957,7 @@ public final class HelperHttpServer {
                         case "/api/v1/entitlements/grants" -> handler.onGrant(payloadObj);
                         case "/api/v1/entitlements/deltas/ack" -> handler.onAckDeltas(payloadObj);
                         case "/api/v1/entitlements/reconcile" -> handler.onReconcile(payloadObj);
+                        case "/api/v1/entitlements/display" -> handler.onEvaluateDisplay(payloadObj);
                         default -> new EntitlementHttpResponse(404, new JsonObject());
                     };
                 }

@@ -218,11 +218,11 @@ public final class RoadSyncConfig {
 
         ENTITLEMENT_SCRIPT_MAX_INSTRUCTIONS = builder
                 .comment("Maximum Rhino instruction budget per entitlement script invocation.")
-                .defineInRange("script_max_instructions", 50_000, 1_000, 1_000_000);
+                .defineInRange("script_max_instructions", 500_000, 1_000, 5_000_000);
 
         ENTITLEMENT_SCRIPT_MAX_WALL_MS = builder
                 .comment("Maximum wall-clock milliseconds per entitlement script invocation.")
-                .defineInRange("script_max_wall_ms", 25, 5, 500);
+                .defineInRange("script_max_wall_ms", 100, 5, 1000);
 
         builder.pop();
         SPEC = builder.build();
@@ -505,11 +505,11 @@ public final class RoadSyncConfig {
     }
 
     public static int entitlementScriptMaxInstructions() {
-        return SPEC.isLoaded() ? ENTITLEMENT_SCRIPT_MAX_INSTRUCTIONS.get() : 50_000;
+        return SPEC.isLoaded() ? ENTITLEMENT_SCRIPT_MAX_INSTRUCTIONS.get() : 500_000;
     }
 
     public static int entitlementScriptMaxWallMs() {
-        return SPEC.isLoaded() ? ENTITLEMENT_SCRIPT_MAX_WALL_MS.get() : 25;
+        return SPEC.isLoaded() ? ENTITLEMENT_SCRIPT_MAX_WALL_MS.get() : 100;
     }
 
     private static String normalizeBaseUrl(String raw) {

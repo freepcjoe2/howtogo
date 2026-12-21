@@ -30,7 +30,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Thread-safe, disk-persisted entitlement store and delta outbox.
+ * Thread-safe, disk-persisted bundle instance store and delta outbox (Schema v2 / Protocol v4).
  * All disk writes are atomically staged and executed on a dedicated background I/O thread.
  */
 public final class EntitlementStore {
@@ -40,11 +40,12 @@ public final class EntitlementStore {
         Comparator.comparingInt(EntitlementModels.EntitlementRecord::priority).reversed()
             .thenComparing(EntitlementModels.EntitlementRecord::id);
 
+    private final Path dataDir;
     private final Path entitlementsFile;
     private final Path outboxFile;
     private final Object lock = new Object();
 
-    private final Map<String, EntitlementModels.EntitlementRecord> entitlements = new LinkedHashMap<>();
+    private final Map<String, EntitlementModels.EntitlementRecord> instances = new LinkedHashMap<>();
     private final Set<String> appliedGrantIds = new LinkedHashSet<>();
     private final List<EntitlementModels.EntitlementDelta> outbox = new ArrayList<>();
 
@@ -53,6 +54,7 @@ public final class EntitlementStore {
     private final AtomicBoolean outboxFlushScheduled = new AtomicBoolean(false);
 
     public EntitlementStore(Path dataDir) {
+        this.dataDir = dataDir;
         this.entitlementsFile = dataDir.resolve("entitlements.json");
         this.outboxFile = dataDir.resolve("entitlement_outbox.json");
         this.ioExecutor = Executors.newSingleThreadExecutor(r -> {
@@ -84,11 +86,11 @@ public final class EntitlementStore {
 
     public EntitlementModels.EntitlementRecord upsert(EntitlementModels.EntitlementRecord record) {
         synchronized (lock) {
-            EntitlementModels.EntitlementRecord existing = entitlements.get(record.id());
+            EntitlementModels.EntitlementRecord existing = instances.get(record.id());
             if (existing != null && existing.version() > record.version()) {
                 return existing;
             }
-            entitlements.put(record.id(), record);
+            instances.put(record.id(), record);
             scheduleStoreFlush();
             return record;
         }
@@ -96,7 +98,7 @@ public final class EntitlementStore {
 
     public boolean revoke(String id, String revokedAt, Integer version) {
         synchronized (lock) {
-            EntitlementModels.EntitlementRecord existing = entitlements.get(id);
+            EntitlementModels.EntitlementRecord existing = instances.get(id);
             if (existing == null) {
                 return false;
             }
@@ -106,20 +108,20 @@ public final class EntitlementStore {
             int nextVersion = version != null ? Math.max(existing.version(), version) : existing.version() + 1;
             EntitlementModels.EntitlementRecord updated = existing.withUpdates(
                 existing.remainingUses(),
-                existing.customData(),
+                existing.state(),
                 effectiveRevokedAt,
                 nextVersion,
                 Instant.now().toString()
             );
-            entitlements.put(id, updated);
+            instances.put(id, updated);
             scheduleStoreFlush();
             return true;
         }
     }
 
-    public GrantResult applyGrant(String grantId, String entitlementId, int delta, String timestampUtc) {
+    public GrantResult applyGrant(String grantId, String instanceId, int delta, String timestampUtc) {
         synchronized (lock) {
-            EntitlementModels.EntitlementRecord existing = entitlements.get(entitlementId);
+            EntitlementModels.EntitlementRecord existing = instances.get(instanceId);
             if (existing == null) {
                 return new GrantResult(false, false, null);
             }
@@ -134,12 +136,12 @@ public final class EntitlementStore {
                 : timestampUtc.trim();
             EntitlementModels.EntitlementRecord updated = existing.withUpdates(
                 nextUses,
-                existing.customData(),
+                existing.state(),
                 existing.revokedAt(),
                 existing.version(),
                 ts
             );
-            entitlements.put(entitlementId, updated);
+            instances.put(instanceId, updated);
             scheduleStoreFlush();
             return new GrantResult(true, false, nextUses);
         }
@@ -147,33 +149,33 @@ public final class EntitlementStore {
 
     public int reconcile(List<EntitlementModels.EntitlementRecord> incoming) {
         synchronized (lock) {
-            Map<String, List<EntitlementModels.EntitlementDelta>> pendingByEnt = new HashMap<>();
+            Map<String, List<EntitlementModels.EntitlementDelta>> pendingByInst = new HashMap<>();
             for (EntitlementModels.EntitlementDelta d : outbox) {
-                pendingByEnt.computeIfAbsent(d.entitlementId(), k -> new ArrayList<>()).add(d);
+                pendingByInst.computeIfAbsent(d.instanceId(), k -> new ArrayList<>()).add(d);
             }
 
-            entitlements.clear();
+            instances.clear();
             int count = 0;
             if (incoming != null) {
                 for (EntitlementModels.EntitlementRecord rec : incoming) {
                     EntitlementModels.EntitlementRecord adjusted = rec;
-                    List<EntitlementModels.EntitlementDelta> localDeltas = pendingByEnt.get(rec.id());
+                    List<EntitlementModels.EntitlementDelta> localDeltas = pendingByInst.get(rec.id());
                     if (localDeltas != null && !localDeltas.isEmpty()) {
                         Integer uses = adjusted.remainingUses();
-                        Map<String, Object> custom = adjusted.customData();
+                        Map<String, Object> state = adjusted.state();
                         for (EntitlementModels.EntitlementDelta d : localDeltas) {
                             uses = EntitlementModels.applyUsageDelta(uses, d.usageDelta());
-                            custom = EntitlementModels.applyCustomDataPatch(custom, d.customDataPatch());
+                            state = EntitlementModels.applyStatePatch(state, d.statePatch());
                         }
                         adjusted = adjusted.withUpdates(
                             uses,
-                            custom,
+                            state,
                             adjusted.revokedAt(),
                             adjusted.version(),
                             adjusted.updatedAt()
                         );
                     }
-                    entitlements.put(adjusted.id(), adjusted);
+                    instances.put(adjusted.id(), adjusted);
                     count++;
                 }
             }
@@ -195,7 +197,7 @@ public final class EntitlementStore {
         }
         synchronized (lock) {
             List<EntitlementModels.EntitlementRecord> matches = new ArrayList<>();
-            for (EntitlementModels.EntitlementRecord r : entitlements.values()) {
+            for (EntitlementModels.EntitlementRecord r : instances.values()) {
                 if (r.targetPlayerUuid().equals(canonicalUuid)
                     && r.matchesRoot(normalizedRoot)
                     && r.isActive(nowUtcMs)) {
@@ -216,7 +218,7 @@ public final class EntitlementStore {
         }
         synchronized (lock) {
             Set<String> roots = new LinkedHashSet<>();
-            for (EntitlementModels.EntitlementRecord r : entitlements.values()) {
+            for (EntitlementModels.EntitlementRecord r : instances.values()) {
                 if (r.targetPlayerUuid().equals(canonicalUuid) && r.isActive(nowUtcMs)) {
                     roots.addAll(r.rootCommands());
                 }
@@ -234,8 +236,30 @@ public final class EntitlementStore {
         }
         synchronized (lock) {
             List<EntitlementModels.EntitlementRecord> out = new ArrayList<>();
-            for (EntitlementModels.EntitlementRecord r : entitlements.values()) {
+            for (EntitlementModels.EntitlementRecord r : instances.values()) {
                 if (r.targetPlayerUuid().equals(canonicalUuid)) {
+                    out.add(r);
+                }
+            }
+            out.sort(CANDIDATE_ORDER);
+            return out;
+        }
+    }
+
+    public List<EntitlementModels.EntitlementRecord> getActiveInstancesForPlayer(
+        String playerUuid,
+        long nowUtcMs
+    ) {
+        String canonicalUuid;
+        try {
+            canonicalUuid = CommandNormalizer.normalizeUuid(playerUuid);
+        } catch (IllegalArgumentException err) {
+            return List.of();
+        }
+        synchronized (lock) {
+            List<EntitlementModels.EntitlementRecord> out = new ArrayList<>();
+            for (EntitlementModels.EntitlementRecord r : instances.values()) {
+                if (r.targetPlayerUuid().equals(canonicalUuid) && r.isActive(nowUtcMs)) {
                     out.add(r);
                 }
             }
@@ -246,13 +270,13 @@ public final class EntitlementStore {
 
     public EntitlementModels.EntitlementRecord getById(String id) {
         synchronized (lock) {
-            return entitlements.get(id);
+            return instances.get(id);
         }
     }
 
     public int size() {
         synchronized (lock) {
-            return entitlements.size();
+            return instances.size();
         }
     }
 
@@ -263,36 +287,33 @@ public final class EntitlementStore {
     }
 
     /**
-     * Atomically applies staged mutations to the live record and appends the delta to the outbox.
-     * Returns whether the entitlement became depleted ({@code remainingUses == 0}).
+     * Atomically applies staged mutations to the live bundle instance and appends the delta to the outbox.
+     * Returns whether the instance became depleted ({@code remainingUses == 0}).
      */
     public boolean commitExecutionDelta(
-        String entitlementId,
+        String instanceId,
         EntitlementModels.TransactionalDiffBuffer diffBuffer,
         long nowUtcMs
     ) {
         synchronized (lock) {
-            EntitlementModels.EntitlementRecord existing = entitlements.get(entitlementId);
-            if (existing == null) {
+            EntitlementModels.EntitlementRecord existing = instances.get(instanceId);
+            if (existing == null || !diffBuffer.hasMutations()) {
                 return false;
             }
-            if (!diffBuffer.hasMutations()) {
-                return false;
-            }
-            EntitlementModels.EntitlementDelta delta = diffBuffer.buildDelta(entitlementId, nowUtcMs);
+            EntitlementModels.EntitlementDelta delta = diffBuffer.buildDelta(instanceId, nowUtcMs);
             Integer nextUses = EntitlementModels.applyUsageDelta(existing.remainingUses(), delta.usageDelta());
-            Map<String, Object> nextCustom = EntitlementModels.applyCustomDataPatch(
-                existing.customData(),
-                delta.customDataPatch()
+            Map<String, Object> nextState = EntitlementModels.applyStatePatch(
+                existing.state(),
+                delta.statePatch()
             );
             EntitlementModels.EntitlementRecord updated = existing.withUpdates(
                 nextUses,
-                nextCustom,
+                nextState,
                 existing.revokedAt(),
                 existing.version(),
                 delta.timestampUtc()
             );
-            entitlements.put(entitlementId, updated);
+            instances.put(instanceId, updated);
             outbox.add(delta);
             scheduleStoreFlush();
             scheduleOutboxFlush();
@@ -367,11 +388,12 @@ public final class EntitlementStore {
 
     private String serializeStoreLocked() {
         JsonObject root = new JsonObject();
+        root.addProperty("schema_version", EntitlementModels.WIRE_SCHEMA_VERSION);
         JsonArray entArr = new JsonArray();
-        for (EntitlementModels.EntitlementRecord r : entitlements.values()) {
+        for (EntitlementModels.EntitlementRecord r : instances.values()) {
             entArr.add(r.toJson());
         }
-        root.add("entitlements", entArr);
+        root.add("instances", entArr);
         JsonArray grantArr = new JsonArray();
         for (String gid : appliedGrantIds) {
             grantArr.add(gid);
@@ -397,13 +419,21 @@ public final class EntitlementStore {
         try {
             String raw = Files.readString(entitlementsFile, StandardCharsets.UTF_8);
             JsonObject root = JsonParser.parseString(raw).getAsJsonObject();
-            JsonElement entEl = root.get("entitlements");
+            int schemaVer = root.has("schema_version") && root.get("schema_version").isJsonPrimitive()
+                ? root.get("schema_version").getAsInt()
+                : 1;
+            if (schemaVer < EntitlementModels.WIRE_SCHEMA_VERSION) {
+                Path backup = dataDir.resolve("entitlements.v3.bak.json");
+                Files.copy(entitlementsFile, backup, StandardCopyOption.REPLACE_EXISTING);
+                return;
+            }
+            JsonElement entEl = root.get("instances");
             if (entEl != null && entEl.isJsonArray()) {
                 for (JsonElement item : entEl.getAsJsonArray()) {
                     if (item != null && item.isJsonObject()) {
                         EntitlementModels.EntitlementRecord rec =
                             EntitlementModels.EntitlementRecord.fromJson(item.getAsJsonObject());
-                        entitlements.put(rec.id(), rec);
+                        instances.put(rec.id(), rec);
                     }
                 }
             }

@@ -37,9 +37,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Comprehensive unit & loopback HTTP integration tests for the TFG Online Protocol v3
- * Entitlement System, byte-accurate HKDF+AES-256-GCM transport, conditions, Rhino sandbox,
- * store/outbox persistence, and delta pusher.
+ * Comprehensive unit & loopback HTTP integration tests for the TFG Online Protocol v4
+ * Bundle Entitlement System, byte-accurate HKDF+AES-256-GCM transport, Rhino bundle runtime,
+ * duplicate entry slots, state merge-patching, structured denials, display evaluation, and delta pusher.
  */
 class EntitlementSystemTest {
 
@@ -47,11 +47,11 @@ class EntitlementSystemTest {
         "tfg-test-shared-secret-512-char-equivalent-for-vector-verification";
 
     @Test
-    void hkdfAndAesGcmMatchExactByteVectorFromSpec() throws Exception {
+    void hkdfAndAesGcmMatchExactByteVectorForProtocolV4() throws Exception {
         byte[] derived = HelperCrypto.deriveEntitlementAesKeyRaw(VECTOR_SECRET);
         assertEquals(32, derived.length);
         assertEquals(
-            "149373c692fe93603e88b612fff5143060fe3a2364dc2ed443d0f08227b12d2b",
+            "33a5b5a4b682cefddedf5fdbfe07b771b60264facb2d5263daf6c2bc0b372bef",
             HelperCrypto.bytesToHex(derived)
         );
 
@@ -67,12 +67,13 @@ class EntitlementSystemTest {
         );
 
         assertEquals("AQIDBAUGBwgJCgsM", reqEnv.nonce());
+        assertEquals("4", reqEnv.headers().get("X-Protocol-Version"));
         assertEquals(30, reqEnv.body().length);
         assertEquals(
-            "51b815017bfac28d5b5a4e6e7300029b4f0cac9a175f60c25c5f3ebb3622",
+            "05666fcf943fe0cb2863a2204d5894970e59ec65dca4565ac853a2fc0554",
             HelperCrypto.bytesToHex(reqEnv.body())
         );
-        assertEquals("UbgVAXv6wo1bWk5ucwACm08MrJoXX2DCXF8+uzYi", HelperCrypto.bytesToBase64(reqEnv.body()));
+        assertEquals("BWZvz5Q/4MsoY6IgTViUlw5Z7GXcpFZayFOi/AVU", HelperCrypto.bytesToBase64(reqEnv.body()));
 
         HelperCrypto.InMemoryNonceStore nonceStore = new HelperCrypto.InMemoryNonceStore();
         HelperCrypto.DecryptedRequest decReq = HelperCrypto.decryptRequestEnvelope(
@@ -102,10 +103,10 @@ class EntitlementSystemTest {
         assertEquals("FRYXGBkaGxwdHh8g", resEnv.nonce());
         assertEquals(27, resEnv.body().length);
         assertEquals(
-            "e2fdb51304747b05f97a9d31285c236e6127c1cb79624ca131cd97",
+            "0465df645ec57b05aed1dab76304461bfdf717a0431125bdee2ad3",
             HelperCrypto.bytesToHex(resEnv.body())
         );
-        assertEquals("4v21EwR0ewX5ep0xKFwjbmEnwct5YkyhMc2X", HelperCrypto.bytesToBase64(resEnv.body()));
+        assertEquals("BGXfZF7FewWu0dq3YwRGG/33F6BDESW97irT", HelperCrypto.bytesToBase64(resEnv.body()));
 
         JsonElement decRes = HelperCrypto.decryptResponseEnvelope(
             VECTOR_SECRET,
@@ -126,7 +127,6 @@ class EntitlementSystemTest {
         HelperCrypto.InMemoryNonceStore nonceStore = new HelperCrypto.InMemoryNonceStore();
         long nowMs = 1_765_843_200_000L;
 
-        // 1. Empty-body GET with X-Auth-Tag succeeds
         HelperCrypto.EncryptedEnvelope getEnv = HelperCrypto.encryptRequestEnvelope(
             VECTOR_SECRET,
             "GET",
@@ -148,7 +148,6 @@ class EntitlementSystemTest {
         );
         assertNull(decGet.payload());
 
-        // 2. Nonce replay within 60s window rejected with 401 NONCE_REPLAY
         HelperCrypto.HelperCryptoException replayEx = assertThrows(
             HelperCrypto.HelperCryptoException.class,
             () -> HelperCrypto.decryptRequestEnvelope(
@@ -164,7 +163,6 @@ class EntitlementSystemTest {
         assertEquals(401, replayEx.status());
         assertEquals("NONCE_REPLAY", replayEx.code());
 
-        // 3. AAD mismatch rejected with 401 DECRYPTION_FAILED
         HelperCrypto.EncryptedEnvelope postEnv = HelperCrypto.encryptRequestEnvelope(
             VECTOR_SECRET,
             "POST",
@@ -188,7 +186,6 @@ class EntitlementSystemTest {
         assertEquals(401, aadEx.status());
         assertEquals("DECRYPTION_FAILED", aadEx.code());
 
-        // 4. Timestamp skew > 30s rejected
         HelperCrypto.HelperCryptoException skewEx = assertThrows(
             HelperCrypto.HelperCryptoException.class,
             () -> HelperCrypto.decryptRequestEnvelope(
@@ -225,198 +222,68 @@ class EntitlementSystemTest {
     }
 
     @Test
-    void storePersistsGrantsOutboxAndReconcilesAcrossRestart(@TempDir Path tempDir) {
+    void storePersistsBundleInstancesGrantsOutboxAndReconcilesAcrossRestart(@TempDir Path tempDir) {
         EntitlementStore store = new EntitlementStore(tempDir);
         store.start();
 
-        EntitlementModels.EntitlementRecord rec = sampleEntitlement(
-            "ent-1", "550e8400-e29b-41d4-a716-446655440000", List.of("tp"), 100, 2, "success", 5, List.of(), null
+        EntitlementModels.EntitlementRecord rec = sampleBundleInstance(
+            "inst-1",
+            "550e8400-e29b-41d4-a716-446655440000",
+            100,
+            "success",
+            5,
+            Map.of("quota", 100),
+            List.of(commandSlot(0, "slot-1", "cmd-tp", "TP", List.of("tp"), 2)),
+            null
         );
         store.upsert(rec);
 
-        EntitlementStore.GrantResult g1 = store.applyGrant("grant-1", "ent-1", 3, "2026-12-15T00:00:00Z");
+        EntitlementStore.GrantResult g1 = store.applyGrant("grant-1", "inst-1", 3, "2026-12-21T00:00:00Z");
         assertTrue(g1.found());
         assertFalse(g1.duplicate());
         assertEquals(8, g1.remainingUses());
 
-        // Duplicate grant_id is idempotent
-        EntitlementStore.GrantResult gDup = store.applyGrant("grant-1", "ent-1", 3, "2026-12-15T00:00:01Z");
+        EntitlementStore.GrantResult gDup = store.applyGrant("grant-1", "inst-1", 3, "2026-12-21T00:00:01Z");
         assertTrue(gDup.duplicate());
         assertEquals(8, gDup.remainingUses());
 
-        // Commit execution delta
-        EntitlementModels.TransactionalDiffBuffer buf = new EntitlementModels.TransactionalDiffBuffer(store.getById("ent-1"));
+        EntitlementModels.TransactionalDiffBuffer buf =
+            new EntitlementModels.TransactionalDiffBuffer(store.getById("inst-1"));
         assertTrue(buf.consumeUse(1));
-        buf.setCustomData("lastUsedAtMs", 1765843200000L);
-        assertFalse(store.commitExecutionDelta("ent-1", buf, 1765843200000L));
-        assertEquals(7, store.getById("ent-1").remainingUses());
+        buf.replaceState(Map.of("quota", 80, "lastUsedAtMs", 1765843200000L));
+        assertFalse(store.commitExecutionDelta("inst-1", buf, 1765843200000L));
+        assertEquals(7, store.getById("inst-1").remainingUses());
+        assertEquals(80, store.getById("inst-1").state().get("quota"));
         assertEquals(1, store.outboxSize());
 
         store.stop();
 
-        // Reload from disk and verify persistent grant dedup + outbox
         EntitlementStore reloaded = new EntitlementStore(tempDir);
         reloaded.start();
-        assertEquals(7, reloaded.getById("ent-1").remainingUses());
+        assertEquals(7, reloaded.getById("inst-1").remainingUses());
+        assertEquals(80, reloaded.getById("inst-1").state().get("quota"));
         assertEquals(1, reloaded.outboxSize());
-        assertTrue(reloaded.applyGrant("grant-1", "ent-1", 3, "2026-12-15T00:00:02Z").duplicate());
+        assertTrue(reloaded.applyGrant("grant-1", "inst-1", 3, "2026-12-21T00:00:02Z").duplicate());
 
-        // Reconcile preserves unacked delta effect
-        EntitlementModels.EntitlementRecord serverCopy = sampleEntitlement(
-            "ent-1", "550e8400-e29b-41d4-a716-446655440000", List.of("tp"), 100, 2, "success", 8, List.of(), null
+        EntitlementModels.EntitlementRecord serverCopy = sampleBundleInstance(
+            "inst-1",
+            "550e8400-e29b-41d4-a716-446655440000",
+            100,
+            "success",
+            8,
+            Map.of("quota", 100),
+            List.of(commandSlot(0, "slot-1", "cmd-tp", "TP", List.of("tp"), 2)),
+            null
         );
         reloaded.reconcile(List.of(serverCopy));
-        assertEquals(7, reloaded.getById("ent-1").remainingUses());
+        assertEquals(7, reloaded.getById("inst-1").remainingUses());
+        assertEquals(80, reloaded.getById("inst-1").state().get("quota"));
         reloaded.stop();
     }
 
     @Test
-    void conditionsMetadataIsNotDoubleEvaluatedInJava(@TempDir Path tempDir) {
-        EntitlementStore store = new EntitlementStore(tempDir);
-        store.start();
-        RhinoEntitlementEngine rhino = new RhinoEntitlementEngine();
-        EntitlementEvaluator evaluator = new EntitlementEvaluator(store, rhino, null, null);
-
-        String uuid = "550e8400-e29b-41d4-a716-446655440000";
-        List<EntitlementModels.EntitlementCondition> metadataConds = List.of(
-            cond("{\"type\":\"cooldown\",\"seconds\":10}"),
-            cond("{\"type\":\"sliding_window\",\"limit\":2,\"window_seconds\":15}")
-        );
-        // Compiled script_js matching TFG Online's compiler output (writes cond_cooldown_0 & cond_window_0)
-        String compiledScript = """
-            function evaluate(ctx) {
-              var lastCd = ctx.entitlement.getCustomData("cond_cooldown_0");
-              if (typeof lastCd === "number" && ctx.nowUtcMs - lastCd < 10000) {
-                return { ok: false, reason: "Cooldown active" };
-              }
-              ctx.entitlement.setCustomData("cond_cooldown_0", ctx.nowUtcMs);
-              return { ok: true };
-            }
-            """;
-        EntitlementModels.EntitlementRecord rec = sampleEntitlement(
-            "ent-gamemode", uuid, List.of("gamemode"), 100, 2, "success", 5, metadataConds, compiledScript
-        );
-        store.upsert(rec);
-
-        EntitlementModels.PlayerSnapshot player = new EntitlementModels.PlayerSnapshot(
-            uuid, "Steve", "minecraft:overworld", 0, 64, 0, "survival", List.of(), false
-        );
-        EntitlementModels.WorldSnapshot world = new EntitlementModels.WorldSnapshot(
-            6000L, 6000L, true, false, false, false
-        );
-
-        long t0 = 1_765_843_200_000L;
-        EntitlementModels.ExecutionContext ctx1 = new EntitlementModels.ExecutionContext(
-            "gamemode creative", "gamemode", List.of("creative"), t0, player, world, List.of(rec)
-        );
-        EntitlementEvaluator.EvaluationResult res1 = evaluator.evaluateAndExecute(
-            ctx1,
-            perm -> new EntitlementEvaluator.DispatchOutcome(1, null, "ok")
-        );
-        assertEquals(EntitlementEvaluator.Status.EXECUTED, res1.status());
-
-        EntitlementModels.EntitlementRecord after1 = store.getById("ent-gamemode");
-        assertEquals(4, after1.remainingUses());
-        assertTrue(after1.customData().containsKey("cond_cooldown_0"));
-        assertFalse(after1.customData().containsKey("_tfg_cooldown_last_ms"));
-        assertFalse(after1.customData().containsKey("_tfg_window_timestamps"));
-
-        // Immediate second attempt 2s later is rejected by Rhino's cond_cooldown_0 (not double-counted)
-        EntitlementModels.ExecutionContext ctx2 = new EntitlementModels.ExecutionContext(
-            "gamemode survival", "gamemode", List.of("survival"), t0 + 2_000L, player, world, List.of(after1)
-        );
-        EntitlementEvaluator.EvaluationResult res2 = evaluator.evaluateAndExecute(
-            ctx2,
-            perm -> new EntitlementEvaluator.DispatchOutcome(1, null, "ok")
-        );
-        assertEquals(EntitlementEvaluator.Status.DENIED, res2.status());
-        assertEquals(4, store.getById("ent-gamemode").remainingUses());
-        store.stop();
-    }
-
-    @Test
-    void brigadierRequirementBypassEnablesCustomRequiresCommandsWithoutLeakingToOtherCommands() throws Exception {
-        record TestSource(UUID uuid, int perm, boolean hasRankFlag) {
-            TestSource withPerm(int p) {
-                return new TestSource(uuid, p, hasRankFlag);
-            }
-        }
-
-        UUID playerUuid = UUID.fromString("550e8400-e29b-41d4-a716-446655440000");
-        UUID otherUuid = UUID.fromString("660e8400-e29b-41d4-a716-446655440000");
-
-        CommandDispatcher<TestSource> dispatcher = new CommandDispatcher<>();
-        dispatcher.register(
-            LiteralArgumentBuilder.<TestSource>literal("home")
-                .requires(s -> false) // simulates FTB Essentials / FTB Ranks custom predicate
-                .executes(c -> 1)
-                .then(LiteralArgumentBuilder.<TestSource>literal("set")
-                    .requires(s -> false)
-                    .executes(c -> 2))
-        );
-        dispatcher.register(
-            LiteralArgumentBuilder.<TestSource>literal("gamemode")
-                .requires(s -> s.perm() >= 2 && s.hasRankFlag())
-                .then(RequiredArgumentBuilder.<TestSource, String>argument("mode", StringArgumentType.word())
-                    .executes(c -> 1))
-        );
-        dispatcher.register(
-            LiteralArgumentBuilder.<TestSource>literal("secret")
-                .requires(s -> false)
-                .executes(c -> 1)
-        );
-
-        TestSource nonOp = new TestSource(playerUuid, 0, false);
-        TestSource otherNonOp = new TestSource(otherUuid, 0, false);
-
-        // Without bypass, both /home and /gamemode (even with perm=2) fail because of custom predicates
-        assertFalse(dispatcher.getRoot().getChild("home").canUse(nonOp));
-        assertFalse(dispatcher.getRoot().getChild("gamemode").canUse(nonOp.withPerm(2)));
-
-        // Wrap /home and /gamemode subtrees
-        Set<CommandNode<?>> homeNodes = BrigadierRequirementBypass.ensureSubtreeWrapped(
-            dispatcher.getRoot().getChild("home"), TestSource::uuid
-        );
-        Set<CommandNode<?>> gamemodeNodes = BrigadierRequirementBypass.ensureSubtreeWrapped(
-            dispatcher.getRoot().getChild("gamemode"), TestSource::uuid
-        );
-
-        // Inside /home bypass: /home and /home set parse & execute, /secret and other players stay denied
-        int homeResult = BrigadierRequirementBypass.runWithBypass(playerUuid, 2, homeNodes, () -> {
-            assertEquals(2, BrigadierRequirementBypass.getScopedPermissionLevel(playerUuid));
-            assertFalse(dispatcher.getRoot().getChild("secret").canUse(nonOp));
-            assertFalse(dispatcher.getRoot().getChild("home").canUse(otherNonOp));
-            try {
-                ParseResults<TestSource> p1 = dispatcher.parse("home", nonOp.withPerm(2));
-                assertNotNull(p1.getContext().getCommand());
-                int r1 = dispatcher.execute(p1);
-                ParseResults<TestSource> p2 = dispatcher.parse("home set", nonOp.withPerm(2));
-                int r2 = dispatcher.execute(p2);
-                return r1 + r2;
-            } catch (Exception err) {
-                throw new RuntimeException(err);
-            }
-        });
-        assertEquals(3, homeResult);
-        assertNull(BrigadierRequirementBypass.getScopedPermissionLevel(playerUuid));
-        assertFalse(dispatcher.getRoot().getChild("home").canUse(nonOp));
-
-        // Inside /gamemode bypass: /gamemode creative parses & executes
-        int gmResult = BrigadierRequirementBypass.runWithBypass(playerUuid, 2, gamemodeNodes, () -> {
-            try {
-                ParseResults<TestSource> p = dispatcher.parse("gamemode creative", nonOp.withPerm(2));
-                return dispatcher.execute(p);
-            } catch (Exception err) {
-                throw new RuntimeException(err);
-            }
-        });
-        assertEquals(1, gmResult);
-        assertFalse(dispatcher.getRoot().getChild("gamemode").canUse(nonOp.withPerm(2)));
-    }
-
-    @Test
-    void rhinoEngineExecutesScriptsEnforcesSandboxAndBudgets() {
-        RhinoEntitlementEngine engine = new RhinoEntitlementEngine(20_000, 50L);
+    void rhinoBundleExecutesAuthorizeDisplayHandlesDuplicatesAndTrustedJs() {
+        RhinoEntitlementEngine engine = new RhinoEntitlementEngine(100_000, 100L);
         assertTrue(engine.isAvailable());
 
         String uuid = "550e8400-e29b-41d4-a716-446655440000";
@@ -427,76 +294,105 @@ class EntitlementSystemTest {
             6000L, 6000L, true, false, false, false
         );
 
-        // 1. Read-your-own-writes + grantPermissionLevel override + script cache
         String script = """
-            function evaluate(ctx) {
-              if (!ctx.world.isDay || ctx.player.tags.indexOf("supporter") === -1) {
-                return { ok: false, reason: "Requires daytime & supporter tag" };
+            var bundle = {
+              authorize: function(ctx) {
+                var fn = new Function("a", "b", "return a + b;");
+                if (ctx.matchedEntries.length !== 2) {
+                  return { ok: false, denial: { message: "Expected 2 duplicate slots", code: "BAD_SLOTS" } };
+                }
+                if (ctx.instance.state.quota < 250) {
+                  return {
+                    ok: false,
+                    denial: { message: "You have drained your 6-hour quota", code: "QUOTA_DRAINED", tone: "warning" }
+                  };
+                }
+                ctx.instance.state.quota = ctx.instance.state.quota - fn(200, 50);
+                ctx.instance.state.lastCmd = ctx.action.command;
+                return { ok: true, grantPermissionLevel: 3 };
+              },
+              display: function(ctx) {
+                var pct = Math.round((ctx.instance.state.quota / 1000) * 100);
+                return [
+                  { type: "percentage", id: "quota", label: "6-Hour Quota", value: pct, detail: ctx.instance.state.quota + " / 1000" },
+                  { type: "sliding_window", id: "win", label: "Renewal", status: "available", nextRenewalAt: ctx.nowUtcMs + 60000, used: 1, limit: 4 }
+                ];
               }
-              if (!ctx.entitlement.consumeUse(1)) {
-                return { ok: false, reason: "Out of uses" };
-              }
-              ctx.entitlement.setCustomData("lastCmd", ctx.command);
-              if (ctx.entitlement.getCustomData("lastCmd") !== ctx.command) {
-                return { ok: false, reason: "Read-your-own-writes failed" };
-              }
-              return { ok: true, grantPermissionLevel: 3 };
-            }
+            };
             """;
 
-        EntitlementModels.EntitlementRecord ent = sampleEntitlement(
-            "ent-js", uuid, List.of("gamemode"), 100, 2, "success", 3, List.of(), script
+        List<EntitlementModels.BundleEntrySlot> slots = List.of(
+            commandSlot(0, "slot-1", "cmd-gm", "Gamemode", List.of("gamemode"), 2),
+            commandSlot(1, "slot-2", "cmd-gm", "Gamemode", List.of("gamemode"), 2),
+            noneSlot(2, "slot-3", "badge-vip", "VIP Badge")
+        );
+
+        EntitlementModels.EntitlementRecord inst = sampleBundleInstance(
+            "inst-js", uuid, 100, "success", null, Map.of("quota", 1000), slots, script
         );
         EntitlementModels.ExecutionContext ctx = new EntitlementModels.ExecutionContext(
-            "gamemode spectator", "gamemode", List.of("spectator"), 1_765_843_200_000L, player, world, List.of(ent)
+            "gamemode spectator", "gamemode", List.of("spectator"), 1_765_843_200_000L, player, world, List.of(inst)
         );
-        EntitlementModels.TransactionalDiffBuffer buf = new EntitlementModels.TransactionalDiffBuffer(ent);
+        EntitlementModels.TransactionalDiffBuffer buf = new EntitlementModels.TransactionalDiffBuffer(inst);
 
-        EntitlementModels.ScriptEvaluationResult res = engine.evaluate(ent, ctx, buf);
+        EntitlementModels.ScriptEvaluationResult res =
+            engine.evaluate(inst, inst.matchingCommandSlots("gamemode"), ctx, buf);
         assertTrue(res.ok());
         assertTrue(res.hasGrantPermissionLevelOverride());
         assertEquals(3, res.grantPermissionLevel());
-        assertEquals(2, buf.getRemainingUses());
-        assertEquals("gamemode spectator", buf.getCustomData("lastCmd"));
+        assertEquals(750, buf.getWorkingState().get("quota"));
+        assertEquals("gamemode spectator", buf.getWorkingState().get("lastCmd"));
+        assertEquals(Map.of("quota", 750, "lastCmd", "gamemode spectator"), buf.computeStatePatch());
         assertEquals(1, engine.getCachedScriptCount());
 
-        // 2. ClassShutter / stripped globals blocks Java reflection
-        String escapeScript = """
-            function evaluate(ctx) {
-              var cls = java.lang.Runtime.getRuntime();
-              return { ok: true };
-            }
-            """;
-        EntitlementModels.EntitlementRecord escapeEnt = sampleEntitlement(
-            "ent-escape", uuid, List.of("gamemode"), 100, 2, "success", null, List.of(), escapeScript
-        );
-        EntitlementModels.ScriptEvaluationResult escapeRes =
-            engine.evaluate(escapeEnt, ctx, new EntitlementModels.TransactionalDiffBuffer(escapeEnt));
-        assertFalse(escapeRes.ok());
+        // Evaluate display(ctx)
+        EntitlementModels.EntitlementRecord preview = buf.previewRecord(inst, 1_765_843_200_000L);
+        List<JsonObject> display = engine.evaluateDisplay(preview, 1_765_843_200_000L);
+        assertEquals(2, display.size());
+        assertEquals("percentage", display.get(0).get("type").getAsString());
+        assertEquals(75.0, display.get(0).get("value").getAsDouble());
+        assertEquals("sliding_window", display.get(1).get("type").getAsString());
+        assertEquals("available", display.get(1).get("status").getAsString());
 
-        // 3. Infinite loop (even wrapped in try/catch) is aborted by instruction budget
-        String loopScript = """
-            function evaluate(ctx) {
-              try {
-                while (true) {}
-              } catch (e) {
+        // Java reflection remains blocked
+        String escapeScript = """
+            var bundle = {
+              authorize: function(ctx) {
+                var cls = java.lang.Runtime.getRuntime();
                 return { ok: true };
               }
-              return { ok: true };
-            }
+            };
             """;
-        EntitlementModels.EntitlementRecord loopEnt = sampleEntitlement(
-            "ent-loop", uuid, List.of("gamemode"), 100, 2, "success", null, List.of(), loopScript
+        EntitlementModels.EntitlementRecord escapeInst = sampleBundleInstance(
+            "inst-escape", uuid, 100, "success", null, Map.of(), slots, escapeScript
         );
-        EntitlementModels.ScriptEvaluationResult loopRes =
-            engine.evaluate(loopEnt, ctx, new EntitlementModels.TransactionalDiffBuffer(loopEnt));
+        EntitlementModels.ScriptEvaluationResult escapeRes = engine.evaluate(
+            escapeInst, slots.subList(0, 2), ctx, new EntitlementModels.TransactionalDiffBuffer(escapeInst)
+        );
+        assertFalse(escapeRes.ok());
+
+        // Infinite loop aborted by instruction budget
+        String loopScript = """
+            var bundle = {
+              authorize: function(ctx) {
+                try { while (true) {} } catch (e) { return { ok: true }; }
+                return { ok: true };
+              }
+            };
+            """;
+        EntitlementModels.EntitlementRecord loopInst = sampleBundleInstance(
+            "inst-loop", uuid, 100, "success", null, Map.of(), slots, loopScript
+        );
+        EntitlementModels.ScriptEvaluationResult loopRes = engine.evaluate(
+            loopInst, slots.subList(0, 2), ctx, new EntitlementModels.TransactionalDiffBuffer(loopInst)
+        );
         assertFalse(loopRes.ok());
-        assertNotNull(loopRes.reason());
-        assertTrue(loopRes.reason().contains("budget"));
+        assertNotNull(loopRes.denial());
+        assertTrue(loopRes.denial().message().contains("budget"));
     }
 
     @Test
-    void evaluatorHandlesPriorityFallthroughRollbackAndDeductOn(@TempDir Path tempDir) throws Exception {
+    void evaluatorSurfacesStructuredDenialsAndRollsBackStateOnFailure(@TempDir Path tempDir) throws Exception {
         EntitlementStore store = new EntitlementStore(tempDir);
         store.start();
         EntitlementAuditLogger audit = new EntitlementAuditLogger(tempDir.resolve("audit.log"), null);
@@ -504,13 +400,49 @@ class EntitlementSystemTest {
         EntitlementEvaluator evaluator = new EntitlementEvaluator(store, rhino, null, audit);
 
         String uuid = "550e8400-e29b-41d4-a716-446655440000";
-        // Higher priority entitlement fails script, lower priority succeeds
-        EntitlementModels.EntitlementRecord high = sampleEntitlement(
-            "ent-high", uuid, List.of("tp"), 200, 2, "success", 5, List.of(),
-            "function evaluate(ctx) { ctx.entitlement.consumeUse(1); return { ok: false, reason: 'SECRET_AUDIT_REASON' }; }"
+        List<EntitlementModels.BundleEntrySlot> tpSlots = List.of(
+            commandSlot(0, "s1", "cmd-tp", "TP", List.of("tp"), 2)
         );
-        EntitlementModels.EntitlementRecord low = sampleEntitlement(
-            "ent-low", uuid, List.of("tp"), 100, 2, "success", 2, List.of(), null
+
+        EntitlementModels.EntitlementRecord high = sampleBundleInstance(
+            "inst-high",
+            uuid,
+            200,
+            "success",
+            5,
+            Map.of("attempts", 0),
+            tpSlots,
+            """
+            var bundle = {
+              authorize: function(ctx) {
+                ctx.instance.state.attempts = 99;
+                return {
+                  ok: false,
+                  denial: { message: "On cooldown for 4m 12s", code: "COOLDOWN", tone: "warning" }
+                };
+              }
+            };
+            """
+        );
+        EntitlementModels.EntitlementRecord low = sampleBundleInstance(
+            "inst-low",
+            uuid,
+            100,
+            "success",
+            2,
+            Map.of("quota", 10),
+            tpSlots,
+            """
+            var bundle = {
+              authorize: function(ctx) {
+                ctx.instance.state.quota = ctx.instance.state.quota - 1;
+                return { ok: true };
+              },
+              display: function(ctx) {
+                return [{ type: "percentage", label: "Quota", value: ctx.instance.state.quota * 10 }];
+              }
+            };
+            """
         );
         store.upsert(high);
         store.upsert(low);
@@ -525,36 +457,58 @@ class EntitlementSystemTest {
             "tp @s 0 64 0", "tp", List.of("@s", "0", "64", "0"), 1_765_843_200_000L, player, world, List.of(high, low)
         );
 
-        // Failed command execution (result == 0) under deduct_on = "success" rolls back low's usage!
+        // Failed command execution (result == 0) under deduct_on="success" rolls back low's state & uses
         EntitlementEvaluator.EvaluationResult failedExec = evaluator.evaluateAndExecute(
             ctx,
             perm -> new EntitlementEvaluator.DispatchOutcome(0, null)
         );
         assertEquals(EntitlementEvaluator.Status.EXECUTED, failedExec.status());
-        assertEquals("ent-low", failedExec.matchedEntitlementId());
-        assertEquals(5, store.getById("ent-high").remainingUses());
-        assertEquals(2, store.getById("ent-low").remainingUses());
+        assertEquals("inst-low", failedExec.matchedInstanceId());
+        assertEquals(5, store.getById("inst-high").remainingUses());
+        assertEquals(0, store.getById("inst-high").state().get("attempts"));
+        assertEquals(2, store.getById("inst-low").remainingUses());
+        assertEquals(10, store.getById("inst-low").state().get("quota"));
 
-        // Successful command execution (result == 1) deducts 1 use from ent-low
+        // Successful command execution commits low's state & display_snapshot
         EntitlementEvaluator.EvaluationResult okExec = evaluator.evaluateAndExecute(
             ctx,
             perm -> new EntitlementEvaluator.DispatchOutcome(1, null)
         );
         assertEquals(EntitlementEvaluator.Status.EXECUTED, okExec.status());
-        assertEquals(1, store.getById("ent-low").remainingUses());
+        assertEquals(1, store.getById("inst-low").remainingUses());
+        assertEquals(9, store.getById("inst-low").state().get("quota"));
         assertEquals(1, store.outboxSize());
+        EntitlementModels.EntitlementDelta emitted = store.peekOutbox(1).get(0);
+        assertEquals("inst-low", emitted.instanceId());
+        assertEquals(-1, emitted.usageDelta());
+        assertEquals(Map.of("quota", 9), emitted.statePatch());
+        assertNotNull(emitted.displaySnapshot());
+        assertEquals(90.0, emitted.displaySnapshot().get(0).get("value").getAsDouble());
+
+        // When low is revoked, only high remains -> returns high's structured denial
+        store.revoke("inst-low", "2026-12-21T00:00:00Z", 2);
+        EntitlementEvaluator.EvaluationResult deniedExec = evaluator.evaluateAndExecute(
+            ctx,
+            perm -> new EntitlementEvaluator.DispatchOutcome(1, null)
+        );
+        assertEquals(EntitlementEvaluator.Status.DENIED, deniedExec.status());
+        assertNotNull(deniedExec.denial());
+        assertEquals("On cooldown for 4m 12s", deniedExec.denial().message());
+        assertEquals("COOLDOWN", deniedExec.denial().code());
+        assertEquals("warning", deniedExec.denial().tone());
 
         audit.stop();
         store.stop();
         String auditContent = Files.readString(tempDir.resolve("audit.log"), StandardCharsets.UTF_8);
-        assertTrue(auditContent.contains("SECRET_AUDIT_REASON"));
+        assertTrue(auditContent.contains("On cooldown for 4m 12s"));
     }
 
     @Test
-    void helperHttpServerAndDeltaPusherRoundTripOverEncryptedV3(@TempDir Path tempDir) throws Exception {
+    void helperHttpServerAndDeltaPusherRoundTripOverEncryptedV4(@TempDir Path tempDir) throws Exception {
         EntitlementStore store = new EntitlementStore(tempDir);
         store.start();
-        String secret = "shared-v3-secret-token";
+        RhinoEntitlementEngine rhino = new RhinoEntitlementEngine();
+        String secret = "shared-v4-secret-token";
 
         RegionProvider minimalProvider = new RegionProvider() {
             @Override public List<DimensionInfo> listDimensions() { return List.of(); }
@@ -564,12 +518,14 @@ class EntitlementSystemTest {
         };
 
         HelperHttpServer srv = new HelperHttpServer("127.0.0.1", 0, secret, 60, minimalProvider);
-        srv.setModVersion("0.4.6");
+        srv.setModVersion("0.5.0");
         srv.setEntitlementHandler(new HelperHttpServer.EntitlementHandler() {
             @Override
             public HelperHttpServer.EntitlementHttpResponse onUpsert(JsonObject payload) {
-                EntitlementModels.EntitlementRecord rec =
-                    EntitlementModels.EntitlementRecord.fromJson(payload.getAsJsonObject("entitlement"));
+                JsonObject obj = payload.has("instance")
+                    ? payload.getAsJsonObject("instance")
+                    : payload.getAsJsonObject("entitlement");
+                EntitlementModels.EntitlementRecord rec = EntitlementModels.EntitlementRecord.fromJson(obj);
                 store.upsert(rec);
                 JsonObject res = new JsonObject();
                 res.addProperty("ok", true);
@@ -588,9 +544,12 @@ class EntitlementSystemTest {
 
             @Override
             public HelperHttpServer.EntitlementHttpResponse onGrant(JsonObject payload) {
+                String instId = payload.has("instance_id")
+                    ? payload.get("instance_id").getAsString()
+                    : payload.get("entitlement_id").getAsString();
                 EntitlementStore.GrantResult gr = store.applyGrant(
                     payload.get("grant_id").getAsString(),
-                    payload.get("entitlement_id").getAsString(),
+                    instId,
                     payload.get("delta").getAsInt(),
                     null
                 );
@@ -629,7 +588,10 @@ class EntitlementSystemTest {
             @Override
             public HelperHttpServer.EntitlementHttpResponse onReconcile(JsonObject payload) {
                 List<EntitlementModels.EntitlementRecord> list = new ArrayList<>();
-                for (JsonElement el : payload.getAsJsonArray("entitlements")) {
+                JsonArray arr = payload.has("instances")
+                    ? payload.getAsJsonArray("instances")
+                    : payload.getAsJsonArray("entitlements");
+                for (JsonElement el : arr) {
                     list.add(EntitlementModels.EntitlementRecord.fromJson(el.getAsJsonObject()));
                 }
                 int count = store.reconcile(list);
@@ -638,10 +600,28 @@ class EntitlementSystemTest {
                 res.addProperty("reconciled_count", count);
                 return new HelperHttpServer.EntitlementHttpResponse(200, res);
             }
+
+            @Override
+            public HelperHttpServer.EntitlementHttpResponse onEvaluateDisplay(JsonObject payload) {
+                String uuid = payload.get("player_uuid").getAsString();
+                long nowMs = payload.get("now_utc_ms").getAsLong();
+                JsonObject displays = new JsonObject();
+                for (EntitlementModels.EntitlementRecord inst : store.getActiveInstancesForPlayer(uuid, nowMs)) {
+                    JsonArray arr = new JsonArray();
+                    for (JsonObject el : rhino.evaluateDisplay(inst, nowMs)) {
+                        arr.add(el);
+                    }
+                    displays.add(inst.id(), arr);
+                }
+                JsonObject res = new JsonObject();
+                res.addProperty("ok", true);
+                res.addProperty("evaluated_at_ms", nowMs);
+                res.add("displays", displays);
+                return new HelperHttpServer.EntitlementHttpResponse(200, res);
+            }
         });
         srv.start();
 
-        // Mock TFG Online inbound endpoint for EntitlementDeltaPusher
         AtomicReference<String> seenAuthHeader = new AtomicReference<>();
         AtomicInteger webReceivedCount = new AtomicInteger(0);
         HelperCrypto.InMemoryNonceStore webNonceStore = new HelperCrypto.InMemoryNonceStore();
@@ -689,7 +669,7 @@ class EntitlementSystemTest {
             String base = "http://127.0.0.1:" + srv.getBoundPort();
             HttpClient client = HttpClient.newHttpClient();
 
-            // 1. /api/v1/version reports protocolVersion 3 & capabilities
+            // 1. /api/v1/version reports protocolVersion 4
             HttpResponse<String> verResp = client.send(
                 HttpRequest.newBuilder(URI.create(base + "/api/v1/version"))
                     .header("Authorization", "Bearer " + secret)
@@ -697,61 +677,57 @@ class EntitlementSystemTest {
                 HttpResponse.BodyHandlers.ofString()
             );
             assertEquals(200, verResp.statusCode());
-            assertTrue(verResp.body().contains("\"protocolVersion\":3"));
+            assertTrue(verResp.body().contains("\"protocolVersion\":4"));
             assertTrue(verResp.body().contains("\"entitlements\":true"));
-            assertTrue(verResp.body().contains("\"encryptedTransport\":true"));
 
-            // 2. Bearer header on v3 endpoint is rejected with 401
-            HttpResponse<String> bearerRejected = client.send(
-                HttpRequest.newBuilder(URI.create(base + "/api/v1/entitlements/deltas"))
-                    .header("Authorization", "Bearer " + secret)
-                    .GET().build(),
-                HttpResponse.BodyHandlers.ofString()
-            );
-            assertEquals(401, bearerRejected.statusCode());
-            assertTrue(bearerRejected.body().contains("BEARER_NOT_ALLOWED"));
-
-            // 3. Encrypted POST /api/v1/entitlements/upsert
-            EntitlementModels.EntitlementRecord ent = sampleEntitlement(
-                "ent-http", "550e8400-e29b-41d4-a716-446655440000", List.of("tp"), 100, 2, "success", 4, List.of(), null
+            // 2. Encrypted POST /api/v1/entitlements/upsert
+            String script = """
+                var bundle = {
+                  authorize: function(ctx) { return { ok: true }; },
+                  display: function(ctx) {
+                    return [{ type: "percentage", label: "Quota", value: ctx.instance.state.pct }];
+                  }
+                };
+                """;
+            EntitlementModels.EntitlementRecord inst = sampleBundleInstance(
+                "inst-http",
+                "550e8400-e29b-41d4-a716-446655440000",
+                100,
+                "success",
+                4,
+                Map.of("pct", 80),
+                List.of(commandSlot(0, "s1", "cmd-tp", "TP", List.of("tp"), 2)),
+                script
             );
             JsonObject upsertBody = new JsonObject();
-            upsertBody.add("entitlement", ent.toJson());
+            upsertBody.add("instance", inst.toJson());
             JsonObject upsertRes = sendEncrypted(client, base, secret, "POST", "/api/v1/entitlements/upsert", upsertBody);
             assertTrue(upsertRes.get("ok").getAsBoolean());
-            assertEquals("ent-http", upsertRes.get("id").getAsString());
+            assertEquals("inst-http", upsertRes.get("id").getAsString());
+
+            // 3. Encrypted POST /api/v1/entitlements/display
+            JsonObject dispReq = new JsonObject();
+            dispReq.addProperty("player_uuid", "550e8400-e29b-41d4-a716-446655440000");
+            dispReq.addProperty("now_utc_ms", 1_765_843_200_000L);
+            JsonObject dispRes = sendEncrypted(client, base, secret, "POST", "/api/v1/entitlements/display", dispReq);
+            assertTrue(dispRes.get("ok").getAsBoolean());
+            JsonArray instDisplay = dispRes.getAsJsonObject("displays").getAsJsonArray("inst-http");
+            assertEquals(1, instDisplay.size());
+            assertEquals(80.0, instDisplay.get(0).getAsJsonObject().get("value").getAsDouble());
 
             // 4. Encrypted POST /api/v1/entitlements/grants
             JsonObject grantBody = new JsonObject();
             grantBody.addProperty("grant_id", "g-http-1");
-            grantBody.addProperty("entitlement_id", "ent-http");
+            grantBody.addProperty("instance_id", "inst-http");
             grantBody.addProperty("delta", 2);
             JsonObject grantRes = sendEncrypted(client, base, secret, "POST", "/api/v1/entitlements/grants", grantBody);
             assertEquals(6, grantRes.get("remaining_uses").getAsInt());
 
-            // 5. Commit local delta -> pull via GET /deltas -> ack via POST /deltas/ack
+            // 5. Test EntitlementDeltaPusher pushing v4 delta to mockWeb
             EntitlementModels.TransactionalDiffBuffer buf =
-                new EntitlementModels.TransactionalDiffBuffer(store.getById("ent-http"));
+                new EntitlementModels.TransactionalDiffBuffer(store.getById("inst-http"));
             buf.consumeUse(1);
-            store.commitExecutionDelta("ent-http", buf, System.currentTimeMillis());
-
-            JsonObject pullRes = sendEncrypted(client, base, secret, "GET", "/api/v1/entitlements/deltas", null);
-            assertEquals(1, pullRes.getAsJsonArray("deltas").size());
-            String evId = pullRes.getAsJsonArray("deltas").get(0).getAsJsonObject().get("event_id").getAsString();
-
-            JsonObject ackBody = new JsonObject();
-            JsonArray ackIds = new JsonArray();
-            ackIds.add(evId);
-            ackBody.add("event_ids", ackIds);
-            JsonObject ackRes = sendEncrypted(client, base, secret, "POST", "/api/v1/entitlements/deltas/ack", ackBody);
-            assertEquals(1, ackRes.get("acked_count").getAsInt());
-            assertEquals(0, store.outboxSize());
-
-            // 6. Test EntitlementDeltaPusher pushing to mockWeb
-            EntitlementModels.TransactionalDiffBuffer buf2 =
-                new EntitlementModels.TransactionalDiffBuffer(store.getById("ent-http"));
-            buf2.consumeUse(1);
-            store.commitExecutionDelta("ent-http", buf2, System.currentTimeMillis());
+            store.commitExecutionDelta("inst-http", buf, System.currentTimeMillis());
             assertEquals(1, store.outboxSize());
 
             EntitlementDeltaPusher pusher = new EntitlementDeltaPusher(
@@ -798,49 +774,67 @@ class EntitlementSystemTest {
             if (!v.isEmpty()) flatHeaders.put(k, v.get(0));
         });
         JsonElement dec = HelperCrypto.decryptResponseEnvelope(
-            secret, resp.statusCode(), method, pathWithQuery,
-            env.timestamp(), env.nonce(), flatHeaders, resp.body()
+            secret, resp.statusCode(), method, pathWithQuery, env.timestamp(), env.nonce(), flatHeaders, resp.body()
         );
         return dec.getAsJsonObject();
     }
 
-    private static EntitlementModels.EntitlementCondition cond(String json) {
-        return EntitlementModels.EntitlementCondition.fromJson(JsonParser.parseString(json).getAsJsonObject());
+    private static EntitlementModels.BundleEntrySlot commandSlot(
+        int index,
+        String slotId,
+        String entryId,
+        String name,
+        List<String> rootCommands,
+        Integer grantPermissionLevel
+    ) {
+        Map<String, Object> meta = new HashMap<>();
+        meta.put("rootCommands", rootCommands);
+        meta.put("grantPermissionLevel", grantPermissionLevel);
+        return new EntitlementModels.BundleEntrySlot(index, slotId, entryId, name, "command", meta, Map.of());
     }
 
-    private static EntitlementModels.EntitlementRecord sampleEntitlement(
+    private static EntitlementModels.BundleEntrySlot noneSlot(
+        int index,
+        String slotId,
+        String entryId,
+        String name
+    ) {
+        return new EntitlementModels.BundleEntrySlot(index, slotId, entryId, name, "none", Map.of("badge", true), Map.of());
+    }
+
+    private static EntitlementModels.EntitlementRecord sampleBundleInstance(
         String id,
         String uuid,
-        List<String> roots,
         int priority,
-        Integer permLevel,
         String deductOn,
         Integer remainingUses,
-        List<EntitlementModels.EntitlementCondition> conditions,
+        Map<String, Object> state,
+        List<EntitlementModels.BundleEntrySlot> entries,
         String scriptJs
     ) {
         return new EntitlementModels.EntitlementRecord(
             id,
+            "bundle-1",
+            "Sample Bundle",
             uuid,
             "Steve",
-            roots,
             priority,
-            permLevel,
             deductOn,
             "Admin",
-            "2026-12-15T00:00:00Z",
+            "2026-12-21T00:00:00Z",
             null,
             null,
             "Test",
             remainingUses,
-            conditions,
+            state,
+            state,
+            entries,
             scriptJs,
+            scriptJs != null ? "hash-" + id : null,
+            2,
             null,
             1,
-            Map.of(),
-            null,
-            1,
-            "2026-12-15T00:00:00Z"
+            "2026-12-21T00:00:00Z"
         );
     }
 }

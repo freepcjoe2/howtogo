@@ -32,9 +32,9 @@ import java.util.regex.Pattern;
  */
 public final class HelperCrypto {
 
-    public static final String PROTOCOL_VERSION = "3";
-    public static final String HKDF_SALT = "tfg-online:entitlement:v3:salt";
-    public static final String HKDF_INFO = "tfg-online:entitlement:v3:aes-256-gcm";
+    public static final String PROTOCOL_VERSION = "4";
+    public static final String HKDF_SALT = "tfg-online:entitlement:v4:salt";
+    public static final String HKDF_INFO = "tfg-online:entitlement:v4:aes-256-gcm";
     public static final long TIMESTAMP_MAX_SKEW_MS = 30_000L;
     public static final long NONCE_REPLAY_TTL_MS = 60_000L;
     public static final int GCM_NONCE_BYTES = 12;
@@ -322,7 +322,7 @@ public final class HelperCrypto {
     ) throws HelperCryptoException {
         String proto = headerIgnoreCase(headers, "X-Protocol-Version");
         if (proto == null || !PROTOCOL_VERSION.equals(proto.trim())) {
-            throw new HelperCryptoException(401, "INVALID_PROTOCOL_VERSION", "Expected X-Protocol-Version: 3");
+            throw new HelperCryptoException(401, "INVALID_PROTOCOL_VERSION", "Expected X-Protocol-Version: 4");
         }
 
         String tsHeader = headerIgnoreCase(headers, "X-Timestamp");

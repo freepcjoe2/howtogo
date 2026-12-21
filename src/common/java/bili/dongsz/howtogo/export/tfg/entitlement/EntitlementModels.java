@@ -13,28 +13,110 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /**
- * Wire-compatible data models and transactional diff buffer for the Entitlement System.
+ * Wire-compatible data models (Protocol v4 / Bundle Schema v2) and transactional diff buffer
+ * for the TFG Online Entitlement System.
  */
 public final class EntitlementModels {
 
+    public static final int WIRE_SCHEMA_VERSION = 2;
+    private static final int MAX_DENIAL_MESSAGE_CHARS = 240;
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
 
     private EntitlementModels() {
     }
 
+    public record BundleEntrySlot(
+        int slotIndex,
+        String slotId,
+        String entryId,
+        String name,
+        String type,
+        Map<String, Object> metadata,
+        Map<String, Object> slotMetadata
+    ) {
+        public List<String> commandRoots() {
+            if (!"command".equalsIgnoreCase(type) || metadata == null) {
+                return List.of();
+            }
+            Object raw = metadata.get("rootCommands");
+            if (!(raw instanceof List<?> list) || list.isEmpty()) {
+                return List.of();
+            }
+            List<String> strings = new ArrayList<>(list.size());
+            for (Object item : list) {
+                if (item != null) {
+                    strings.add(String.valueOf(item));
+                }
+            }
+            return CommandNormalizer.normalizeRootCommands(strings);
+        }
+
+        public Integer grantPermissionLevelOrDefault(int defaultLevel) {
+            if (metadata == null || !metadata.containsKey("grantPermissionLevel")) {
+                return defaultLevel;
+            }
+            Object raw = metadata.get("grantPermissionLevel");
+            if (raw == null) {
+                return null;
+            }
+            if (raw instanceof Number n) {
+                return Math.max(0, Math.min(4, n.intValue()));
+            }
+            return defaultLevel;
+        }
+
+        public JsonObject toJson() {
+            JsonObject obj = new JsonObject();
+            obj.addProperty("slot_index", slotIndex);
+            obj.addProperty("slot_id", slotId);
+            obj.addProperty("entry_id", entryId);
+            obj.addProperty("name", name);
+            obj.addProperty("type", type);
+            obj.add("metadata", mapToJsonObject(metadata));
+            obj.add("slot_metadata", mapToJsonObject(slotMetadata));
+            return obj;
+        }
+
+        public static BundleEntrySlot fromJson(JsonObject obj, int fallbackIndex) {
+            int slotIndex = optInt(obj, "slot_index", fallbackIndex);
+            String slotId = optStringOrDefault(obj, "slot_id", UUID.randomUUID().toString());
+            String entryId = requireNonBlankString(obj, "entry_id");
+            String name = optStringOrDefault(obj, "name", entryId);
+            String type = optStringOrDefault(obj, "type", "command").toLowerCase(Locale.ROOT);
+            Map<String, Object> metadata = obj.has("metadata") && obj.get("metadata").isJsonObject()
+                ? jsonObjectToMap(obj.getAsJsonObject("metadata"))
+                : Map.of();
+            Map<String, Object> slotMetadata = obj.has("slot_metadata") && obj.get("slot_metadata").isJsonObject()
+                ? jsonObjectToMap(obj.getAsJsonObject("slot_metadata"))
+                : Map.of();
+            return new BundleEntrySlot(
+                slotIndex,
+                slotId,
+                entryId,
+                name,
+                type,
+                Collections.unmodifiableMap(metadata),
+                Collections.unmodifiableMap(slotMetadata)
+            );
+        }
+    }
+
     public record EntitlementRecord(
         String id,
+        String bundleId,
+        String bundleName,
         String targetPlayerUuid,
         String targetPlayerIgn,
-        List<String> rootCommands,
         int priority,
-        Integer grantPermissionLevel,
         String deductOn,
         String grantedBy,
         String grantedAt,
@@ -42,11 +124,12 @@ public final class EntitlementModels {
         String validUntil,
         String reason,
         Integer remainingUses,
-        List<EntitlementCondition> conditions,
+        Map<String, Object> defaultState,
+        Map<String, Object> state,
+        List<BundleEntrySlot> entries,
         String scriptJs,
         String scriptHash,
         int scriptApiVersion,
-        Map<String, Object> customData,
         String revokedAt,
         int version,
         String updatedAt
@@ -70,24 +153,47 @@ public final class EntitlementModels {
             return remainingUses == null || remainingUses > 0;
         }
 
+        public Set<String> rootCommands() {
+            Set<String> roots = new LinkedHashSet<>();
+            if (entries != null) {
+                for (BundleEntrySlot slot : entries) {
+                    roots.addAll(slot.commandRoots());
+                }
+            }
+            return roots;
+        }
+
+        public List<BundleEntrySlot> matchingCommandSlots(String normalizedRoot) {
+            if (normalizedRoot == null || normalizedRoot.isEmpty() || entries == null) {
+                return List.of();
+            }
+            List<BundleEntrySlot> matched = new ArrayList<>();
+            for (BundleEntrySlot slot : entries) {
+                if ("command".equalsIgnoreCase(slot.type()) && slot.commandRoots().contains(normalizedRoot)) {
+                    matched.add(slot);
+                }
+            }
+            return List.copyOf(matched);
+        }
+
         public boolean matchesRoot(String normalizedRoot) {
-            return normalizedRoot != null && !normalizedRoot.isEmpty() && rootCommands.contains(normalizedRoot);
+            return !matchingCommandSlots(normalizedRoot).isEmpty();
         }
 
         public EntitlementRecord withUpdates(
             Integer newRemainingUses,
-            Map<String, Object> newCustomData,
+            Map<String, Object> newState,
             String newRevokedAt,
             int newVersion,
             String newUpdatedAt
         ) {
             return new EntitlementRecord(
                 id,
+                bundleId,
+                bundleName,
                 targetPlayerUuid,
                 targetPlayerIgn,
-                rootCommands,
                 priority,
-                grantPermissionLevel,
                 deductOn,
                 grantedBy,
                 grantedAt,
@@ -95,11 +201,12 @@ public final class EntitlementModels {
                 validUntil,
                 reason,
                 newRemainingUses,
-                conditions,
+                defaultState,
+                newState == null ? Map.of() : Collections.unmodifiableMap(deepCopyMap(newState)),
+                entries,
                 scriptJs,
                 scriptHash,
                 scriptApiVersion,
-                newCustomData == null ? Map.of() : deepCopyMap(newCustomData),
                 newRevokedAt,
                 newVersion,
                 newUpdatedAt
@@ -108,20 +215,13 @@ public final class EntitlementModels {
 
         public JsonObject toJson() {
             JsonObject obj = new JsonObject();
+            obj.addProperty("schema_version", WIRE_SCHEMA_VERSION);
             obj.addProperty("id", id);
+            obj.addProperty("bundle_id", bundleId);
+            obj.addProperty("bundle_name", bundleName);
             obj.addProperty("target_player_uuid", targetPlayerUuid);
             addNullableString(obj, "target_player_ign", targetPlayerIgn);
-            JsonArray rootsArr = new JsonArray();
-            for (String r : rootCommands) {
-                rootsArr.add(r);
-            }
-            obj.add("root_commands", rootsArr);
             obj.addProperty("priority", priority);
-            if (grantPermissionLevel == null) {
-                obj.add("grant_permission_level", JsonNull.INSTANCE);
-            } else {
-                obj.addProperty("grant_permission_level", grantPermissionLevel);
-            }
             obj.addProperty("deduct_on", deductOn);
             obj.addProperty("granted_by", grantedBy);
             obj.addProperty("granted_at", grantedAt);
@@ -133,15 +233,18 @@ public final class EntitlementModels {
             } else {
                 obj.addProperty("remaining_uses", remainingUses);
             }
-            JsonArray condArr = new JsonArray();
-            for (EntitlementCondition c : conditions) {
-                condArr.add(c.toJson());
+            obj.add("default_state", mapToJsonObject(defaultState));
+            obj.add("state", mapToJsonObject(state));
+            JsonArray entriesArr = new JsonArray();
+            if (entries != null) {
+                for (BundleEntrySlot slot : entries) {
+                    entriesArr.add(slot.toJson());
+                }
             }
-            obj.add("conditions", condArr);
+            obj.add("entries", entriesArr);
             addNullableString(obj, "script_js", scriptJs);
             addNullableString(obj, "script_hash", scriptHash);
             obj.addProperty("script_api_version", scriptApiVersion);
-            obj.add("custom_data", mapToJsonObject(customData));
             addNullableString(obj, "revoked_at", revokedAt);
             obj.addProperty("version", version);
             obj.addProperty("updated_at", updatedAt);
@@ -150,31 +253,15 @@ public final class EntitlementModels {
 
         public static EntitlementRecord fromJson(JsonObject obj) {
             if (obj == null) {
-                throw new IllegalArgumentException("Entitlement JSON object cannot be null");
+                throw new IllegalArgumentException("Bundle instance JSON object cannot be null");
             }
             String id = requireNonBlankString(obj, "id");
+            String bundleId = optStringOrDefault(obj, "bundle_id", id);
+            String bundleName = optStringOrDefault(obj, "bundle_name", bundleId);
             String uuid = CommandNormalizer.normalizeUuid(requireNonBlankString(obj, "target_player_uuid"));
             String ign = optString(obj, "target_player_ign");
 
-            List<String> rawRoots = new ArrayList<>();
-            JsonElement rootsEl = obj.get("root_commands");
-            if (rootsEl != null && rootsEl.isJsonArray()) {
-                for (JsonElement el : rootsEl.getAsJsonArray()) {
-                    if (el != null && el.isJsonPrimitive()) {
-                        rawRoots.add(el.getAsString());
-                    }
-                }
-            }
-            List<String> roots = CommandNormalizer.normalizeRootCommands(rawRoots);
-            if (roots.isEmpty()) {
-                throw new IllegalArgumentException("root_commands must contain at least one command");
-            }
-
             int priority = optInt(obj, "priority", 100);
-            Integer grantPerm = optNullableInt(obj, "grant_permission_level");
-            if (grantPerm != null) {
-                grantPerm = Math.max(0, Math.min(4, grantPerm));
-            }
             String deductOnRaw = optString(obj, "deduct_on");
             String deductOn = "attempt".equalsIgnoreCase(deductOnRaw) ? "attempt" : "success";
             String grantedBy = optStringOrDefault(obj, "granted_by", "TFG Online");
@@ -187,37 +274,43 @@ public final class EntitlementModels {
                 remainingUses = 0;
             }
 
-            List<EntitlementCondition> conditions = new ArrayList<>();
-            JsonElement condsEl = obj.get("conditions");
-            if (condsEl != null && condsEl.isJsonArray()) {
-                for (JsonElement el : condsEl.getAsJsonArray()) {
+            Map<String, Object> defaultState = obj.has("default_state") && obj.get("default_state").isJsonObject()
+                ? jsonObjectToMap(obj.getAsJsonObject("default_state"))
+                : Map.of();
+
+            Map<String, Object> state = obj.has("state") && obj.get("state").isJsonObject()
+                ? jsonObjectToMap(obj.getAsJsonObject("state"))
+                : Map.of();
+
+            List<BundleEntrySlot> entries = new ArrayList<>();
+            JsonElement entriesEl = obj.get("entries");
+            if (entriesEl != null && entriesEl.isJsonArray()) {
+                int idx = 0;
+                for (JsonElement el : entriesEl.getAsJsonArray()) {
                     if (el != null && el.isJsonObject()) {
-                        conditions.add(EntitlementCondition.fromJson(el.getAsJsonObject()));
+                        entries.add(BundleEntrySlot.fromJson(el.getAsJsonObject(), idx));
+                        idx++;
                     }
                 }
+            }
+            if (entries.isEmpty()) {
+                throw new IllegalArgumentException("Bundle instance must contain at least one entry");
             }
 
             String scriptJs = optString(obj, "script_js");
             String scriptHash = optString(obj, "script_hash");
-            int scriptApiVersion = optInt(obj, "script_api_version", 1);
-
-            Map<String, Object> customData = new LinkedHashMap<>();
-            JsonElement cdEl = obj.get("custom_data");
-            if (cdEl != null && cdEl.isJsonObject()) {
-                customData = jsonObjectToMap(cdEl.getAsJsonObject());
-            }
-
+            int scriptApiVersion = optInt(obj, "script_api_version", 2);
             String revokedAt = optString(obj, "revoked_at");
             int version = optInt(obj, "version", 1);
             String updatedAt = optStringOrDefault(obj, "updated_at", grantedAt);
 
             return new EntitlementRecord(
                 id,
+                bundleId,
+                bundleName,
                 uuid,
                 ign,
-                roots,
                 priority,
-                grantPerm,
                 deductOn,
                 grantedBy,
                 grantedAt,
@@ -225,11 +318,12 @@ public final class EntitlementModels {
                 validUntil,
                 reason,
                 remainingUses,
-                List.copyOf(conditions),
+                Collections.unmodifiableMap(defaultState),
+                Collections.unmodifiableMap(state),
+                List.copyOf(entries),
                 scriptJs,
                 scriptHash,
                 scriptApiVersion,
-                Collections.unmodifiableMap(customData),
                 revokedAt,
                 version,
                 updatedAt
@@ -237,128 +331,32 @@ public final class EntitlementModels {
         }
     }
 
-    public record EntitlementCondition(
-        String type,
-        String pattern,
-        String flags,
-        List<String> commands,
-        Integer min,
-        Integer max,
-        String mode,
-        int[] range,
-        String allowed,
-        List<String> dimensions,
-        List<String> requiredAll,
-        List<String> requiredAny,
-        Integer seconds,
-        Integer limit,
-        Integer windowSeconds
-    ) {
-        public JsonObject toJson() {
-            JsonObject obj = new JsonObject();
-            obj.addProperty("type", type);
-            switch (type) {
-                case "regex" -> {
-                    obj.addProperty("pattern", pattern);
-                    if (flags != null) obj.addProperty("flags", flags);
-                }
-                case "exact" -> obj.add("commands", toJsonArray(commands));
-                case "arg_count" -> {
-                    if (min != null) obj.addProperty("min", min);
-                    if (max != null) obj.addProperty("max", max);
-                }
-                case "world_time" -> {
-                    obj.addProperty("mode", mode);
-                    if (range != null && range.length == 2) {
-                        JsonArray arr = new JsonArray();
-                        arr.add(range[0]);
-                        arr.add(range[1]);
-                        obj.add("range", arr);
-                    }
-                }
-                case "weather" -> obj.addProperty("allowed", allowed);
-                case "dimension" -> obj.add("dimensions", toJsonArray(dimensions));
-                case "player_tags" -> {
-                    if (requiredAll != null) obj.add("requiredAll", toJsonArray(requiredAll));
-                    if (requiredAny != null) obj.add("requiredAny", toJsonArray(requiredAny));
-                }
-                case "cooldown" -> {
-                    if (seconds != null) obj.addProperty("seconds", seconds);
-                }
-                case "sliding_window" -> {
-                    if (limit != null) obj.addProperty("limit", limit);
-                    if (windowSeconds != null) obj.addProperty("window_seconds", windowSeconds);
-                }
-                default -> {
-                }
-            }
-            return obj;
-        }
-
-        public static EntitlementCondition fromJson(JsonObject obj) {
-            String type = requireNonBlankString(obj, "type").toLowerCase(Locale.ROOT);
-            String pattern = optString(obj, "pattern");
-            String flags = optString(obj, "flags");
-            List<String> commands = optStringList(obj, "commands");
-            Integer min = optNullableInt(obj, "min");
-            Integer max = optNullableInt(obj, "max");
-            String mode = optString(obj, "mode");
-            int[] range = null;
-            JsonElement rangeEl = obj.get("range");
-            if (rangeEl != null && rangeEl.isJsonArray() && rangeEl.getAsJsonArray().size() >= 2) {
-                JsonArray arr = rangeEl.getAsJsonArray();
-                range = new int[]{arr.get(0).getAsInt(), arr.get(1).getAsInt()};
-            }
-            String allowed = optString(obj, "allowed");
-            List<String> dimensions = optStringList(obj, "dimensions");
-            List<String> requiredAll = optStringList(obj, "requiredAll");
-            List<String> requiredAny = optStringList(obj, "requiredAny");
-            Integer seconds = optNullableInt(obj, "seconds");
-            Integer limit = optNullableInt(obj, "limit");
-            Integer windowSeconds = optNullableInt(obj, "window_seconds");
-
-            return new EntitlementCondition(
-                type,
-                pattern,
-                flags,
-                commands,
-                min,
-                max,
-                mode,
-                range,
-                allowed,
-                dimensions,
-                requiredAll,
-                requiredAny,
-                seconds,
-                limit,
-                windowSeconds
-            );
-        }
-    }
-
     public record EntitlementDelta(
         String eventId,
-        String entitlementId,
+        String instanceId,
         int usageDelta,
-        Map<String, Object> customDataPatch,
-        Map<String, Object> cooldownState,
+        Map<String, Object> statePatch,
+        List<JsonObject> displaySnapshot,
         String timestampUtc
     ) {
         public JsonObject toJson() {
             JsonObject obj = new JsonObject();
             obj.addProperty("event_id", eventId);
-            obj.addProperty("entitlement_id", entitlementId);
+            obj.addProperty("instance_id", instanceId);
             obj.addProperty("usage_delta", usageDelta);
-            if (customDataPatch == null) {
-                obj.add("custom_data_patch", JsonNull.INSTANCE);
+            if (statePatch == null) {
+                obj.add("state_patch", JsonNull.INSTANCE);
             } else {
-                obj.add("custom_data_patch", mapToJsonObject(customDataPatch));
+                obj.add("state_patch", mapToJsonObject(statePatch));
             }
-            if (cooldownState == null) {
-                obj.add("cooldown_state", JsonNull.INSTANCE);
+            if (displaySnapshot == null) {
+                obj.add("display_snapshot", JsonNull.INSTANCE);
             } else {
-                obj.add("cooldown_state", mapToJsonObject(cooldownState));
+                JsonArray arr = new JsonArray();
+                for (JsonObject el : displaySnapshot) {
+                    arr.add(el);
+                }
+                obj.add("display_snapshot", arr);
             }
             obj.addProperty("timestamp_utc", timestampUtc);
             return obj;
@@ -366,16 +364,25 @@ public final class EntitlementModels {
 
         public static EntitlementDelta fromJson(JsonObject obj) {
             String eventId = requireNonBlankString(obj, "event_id");
-            String entitlementId = requireNonBlankString(obj, "entitlement_id");
+            String instanceId = optString(obj, "instance_id");
+            if (instanceId == null || instanceId.isBlank()) {
+                instanceId = requireNonBlankString(obj, "entitlement_id");
+            }
             int usageDelta = optInt(obj, "usage_delta", 0);
-            Map<String, Object> patch = obj.has("custom_data_patch") && obj.get("custom_data_patch").isJsonObject()
-                ? jsonObjectToMap(obj.getAsJsonObject("custom_data_patch"))
+            Map<String, Object> patch = obj.has("state_patch") && obj.get("state_patch").isJsonObject()
+                ? jsonObjectToMap(obj.getAsJsonObject("state_patch"))
                 : null;
-            Map<String, Object> cooldown = obj.has("cooldown_state") && obj.get("cooldown_state").isJsonObject()
-                ? jsonObjectToMap(obj.getAsJsonObject("cooldown_state"))
-                : null;
+            List<JsonObject> display = null;
+            if (obj.has("display_snapshot") && obj.get("display_snapshot").isJsonArray()) {
+                display = new ArrayList<>();
+                for (JsonElement el : obj.getAsJsonArray("display_snapshot")) {
+                    if (el != null && el.isJsonObject()) {
+                        display.add(el.getAsJsonObject());
+                    }
+                }
+            }
             String ts = optStringOrDefault(obj, "timestamp_utc", Instant.now().toString());
-            return new EntitlementDelta(eventId, entitlementId, usageDelta, patch, cooldown, ts);
+            return new EntitlementDelta(eventId, instanceId, usageDelta, patch, display, ts);
         }
     }
 
@@ -409,40 +416,69 @@ public final class EntitlementModels {
         long nowUtcMs,
         PlayerSnapshot player,
         WorldSnapshot world,
-        List<EntitlementRecord> playerEntitlements
+        List<EntitlementRecord> playerInstances
     ) {
+    }
+
+    public record DenialFeedback(
+        String message,
+        String code,
+        String tone
+    ) {
+        public static DenialFeedback of(String message, String code, String tone) {
+            if (message == null || message.isBlank()) {
+                return null;
+            }
+            String cleaned = message.replaceAll("[\\r\\n]+", " ").trim();
+            if (cleaned.length() > MAX_DENIAL_MESSAGE_CHARS) {
+                cleaned = cleaned.substring(0, MAX_DENIAL_MESSAGE_CHARS - 3) + "...";
+            }
+            String normalizedTone = switch (tone == null ? "error" : tone.trim().toLowerCase(Locale.ROOT)) {
+                case "warning", "info" -> tone.trim().toLowerCase(Locale.ROOT);
+                default -> "error";
+            };
+            String normalizedCode = (code == null || code.isBlank()) ? null : code.trim();
+            return new DenialFeedback(cleaned, normalizedCode, normalizedTone);
+        }
     }
 
     public record ScriptEvaluationResult(
         boolean ok,
-        String reason,
+        DenialFeedback denial,
         boolean hasGrantPermissionLevelOverride,
-        Integer grantPermissionLevel
+        Integer grantPermissionLevel,
+        String deductOnOverride
     ) {
         public static ScriptEvaluationResult allowed() {
-            return new ScriptEvaluationResult(true, null, false, null);
+            return new ScriptEvaluationResult(true, null, false, null, null);
         }
 
-        public static ScriptEvaluationResult denied(String reason) {
-            return new ScriptEvaluationResult(false, reason, false, null);
+        public static ScriptEvaluationResult denied(String message) {
+            return new ScriptEvaluationResult(false, DenialFeedback.of(message, null, "error"), false, null, null);
+        }
+
+        public static ScriptEvaluationResult denied(DenialFeedback denial) {
+            return new ScriptEvaluationResult(false, denial, false, null, null);
         }
     }
 
     /**
-     * Per-invocation transactional buffer supporting read-your-own-writes and atomic rollback.
+     * Per-invocation transactional buffer supporting whole-state mutation, RFC 7396 merge-patch
+     * diffing, and atomic rollback.
      */
     public static final class TransactionalDiffBuffer {
         private final Integer initialRemainingUses;
         private Integer stagedRemainingUses;
         private boolean usesModified;
-        private final Map<String, Object> workingCustomData;
-        private final Map<String, Object> customDataPatch = new LinkedHashMap<>();
-        private final Map<String, Object> cooldownState = new LinkedHashMap<>();
+        private final Map<String, Object> initialState;
+        private Map<String, Object> workingState;
+        private List<JsonObject> displaySnapshot;
 
         public TransactionalDiffBuffer(EntitlementRecord record) {
             this.initialRemainingUses = record.remainingUses();
             this.stagedRemainingUses = record.remainingUses();
-            this.workingCustomData = deepCopyMap(record.customData());
+            this.initialState = deepCopyMap(record.state());
+            this.workingState = deepCopyMap(record.state());
         }
 
         public Integer getRemainingUses() {
@@ -450,11 +486,7 @@ public final class EntitlementModels {
         }
 
         public void setRemainingUses(Integer value) {
-            if (value == null) {
-                this.stagedRemainingUses = null;
-            } else {
-                this.stagedRemainingUses = Math.max(0, value);
-            }
+            this.stagedRemainingUses = value == null ? null : Math.max(0, value);
             this.usesModified = !equalsNullable(this.initialRemainingUses, this.stagedRemainingUses);
         }
 
@@ -473,42 +505,33 @@ public final class EntitlementModels {
             return true;
         }
 
-        public Object getCustomData(String key) {
-            if (key == null) {
-                return null;
-            }
-            return workingCustomData.get(key);
+        public Map<String, Object> getWorkingState() {
+            return workingState;
         }
 
-        public void setCustomData(String key, Object value) {
-            if (key == null || key.isEmpty()) {
-                return;
-            }
-            Object copied = deepCopyValue(value);
-            if (copied == null) {
-                deleteCustomData(key);
-                return;
-            }
-            workingCustomData.put(key, copied);
-            customDataPatch.put(key, copied);
+        public void replaceState(Map<String, Object> nextState) {
+            this.workingState = nextState == null ? new LinkedHashMap<>() : deepCopyMap(nextState);
         }
 
-        public void deleteCustomData(String key) {
-            if (key == null || key.isEmpty()) {
-                return;
-            }
-            workingCustomData.remove(key);
-            customDataPatch.put(key, null);
+        public void setDisplaySnapshot(List<JsonObject> displaySnapshot) {
+            this.displaySnapshot = displaySnapshot == null ? null : List.copyOf(displaySnapshot);
         }
 
-        public Map<String, Object> getCurrentCustomDataView() {
-            return Collections.unmodifiableMap(workingCustomData);
-        }
-
-        public void recordCooldownState(String key, Object value) {
-            if (key != null && !key.isEmpty()) {
-                cooldownState.put(key, deepCopyValue(value));
+        public Map<String, Object> computeStatePatch() {
+            Map<String, Object> patch = new LinkedHashMap<>();
+            for (String oldKey : initialState.keySet()) {
+                if (!workingState.containsKey(oldKey)) {
+                    patch.put(oldKey, null);
+                }
             }
+            for (Map.Entry<String, Object> e : workingState.entrySet()) {
+                String key = e.getKey();
+                Object newVal = e.getValue();
+                if (!initialState.containsKey(key) || !Objects.equals(initialState.get(key), newVal)) {
+                    patch.put(key, deepCopyValue(newVal));
+                }
+            }
+            return patch;
         }
 
         public boolean isUsesModified() {
@@ -516,7 +539,7 @@ public final class EntitlementModels {
         }
 
         public boolean hasMutations() {
-            return usesModified || !customDataPatch.isEmpty() || !cooldownState.isEmpty();
+            return usesModified || !computeStatePatch().isEmpty();
         }
 
         public int computeUsageDelta() {
@@ -526,13 +549,24 @@ public final class EntitlementModels {
             return stagedRemainingUses - initialRemainingUses;
         }
 
-        public EntitlementDelta buildDelta(String entitlementId, long nowUtcMs) {
+        public EntitlementRecord previewRecord(EntitlementRecord base, long nowUtcMs) {
+            return base.withUpdates(
+                stagedRemainingUses,
+                workingState,
+                base.revokedAt(),
+                base.version(),
+                Instant.ofEpochMilli(nowUtcMs).toString()
+            );
+        }
+
+        public EntitlementDelta buildDelta(String instanceId, long nowUtcMs) {
+            Map<String, Object> patch = computeStatePatch();
             return new EntitlementDelta(
                 UUID.randomUUID().toString(),
-                entitlementId,
+                instanceId,
                 computeUsageDelta(),
-                customDataPatch.isEmpty() ? null : deepCopyMap(customDataPatch),
-                cooldownState.isEmpty() ? null : deepCopyMap(cooldownState),
+                patch.isEmpty() ? null : patch,
+                displaySnapshot,
                 Instant.ofEpochMilli(nowUtcMs).toString()
             );
         }
@@ -542,7 +576,61 @@ public final class EntitlementModels {
         }
     }
 
-    public static Map<String, Object> applyCustomDataPatch(
+    public static List<JsonObject> sanitizeDisplayList(Object raw) {
+        if (!(raw instanceof List<?> list)) {
+            return List.of();
+        }
+        List<JsonObject> out = new ArrayList<>();
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> map)) {
+                continue;
+            }
+            Object rawType = map.get("type");
+            if (rawType == null) continue;
+            String type = String.valueOf(rawType).trim();
+            Object rawLabel = map.get("label");
+            if (rawLabel == null || String.valueOf(rawLabel).isBlank()) continue;
+            String label = String.valueOf(rawLabel).trim();
+
+            if ("percentage".equals(type)) {
+                Object rawVal = map.get("value");
+                if (!(rawVal instanceof Number n) || !Double.isFinite(n.doubleValue())) continue;
+                double clamped = Math.max(0.0, Math.min(100.0, n.doubleValue()));
+                JsonObject obj = new JsonObject();
+                obj.addProperty("type", "percentage");
+                if (map.get("id") != null) obj.addProperty("id", String.valueOf(map.get("id")));
+                obj.addProperty("label", label);
+                obj.addProperty("value", clamped);
+                if (map.get("detail") != null) obj.addProperty("detail", String.valueOf(map.get("detail")));
+                out.add(obj);
+            } else if ("sliding_window".equals(type)) {
+                String status = map.get("status") != null ? String.valueOf(map.get("status")).trim() : "available";
+                if (!"available".equals(status) && !"full".equals(status) && !"depleted".equals(status)) {
+                    status = "available";
+                }
+                JsonObject obj = new JsonObject();
+                obj.addProperty("type", "sliding_window");
+                if (map.get("id") != null) obj.addProperty("id", String.valueOf(map.get("id")));
+                obj.addProperty("label", label);
+                obj.addProperty("status", status);
+                Object renewal = map.get("nextRenewalAt");
+                if (renewal == null) {
+                    obj.add("nextRenewalAt", JsonNull.INSTANCE);
+                } else if (renewal instanceof Number n && Double.isFinite(n.doubleValue())) {
+                    obj.addProperty("nextRenewalAt", n.longValue());
+                } else {
+                    obj.addProperty("nextRenewalAt", String.valueOf(renewal));
+                }
+                if (map.get("used") instanceof Number u) obj.addProperty("used", u);
+                if (map.get("limit") instanceof Number lim) obj.addProperty("limit", lim);
+                if (map.get("detail") != null) obj.addProperty("detail", String.valueOf(map.get("detail")));
+                out.add(obj);
+            }
+        }
+        return out;
+    }
+
+    public static Map<String, Object> applyStatePatch(
         Map<String, Object> current,
         Map<String, Object> patch
     ) {
@@ -668,7 +756,6 @@ public final class EntitlementModels {
         return GSON.toJsonTree(val);
     }
 
-    @SuppressWarnings("unchecked")
     public static Map<String, Object> deepCopyMap(Map<String, Object> src) {
         Map<String, Object> copy = new LinkedHashMap<>();
         if (src == null) {
@@ -680,7 +767,6 @@ public final class EntitlementModels {
         return copy;
     }
 
-    @SuppressWarnings("unchecked")
     public static Object deepCopyValue(Object val) {
         if (val == null || val instanceof Boolean || val instanceof Number || val instanceof String) {
             return val;
@@ -710,16 +796,6 @@ public final class EntitlementModels {
         } else {
             obj.addProperty(key, value);
         }
-    }
-
-    private static JsonArray toJsonArray(List<String> items) {
-        JsonArray arr = new JsonArray();
-        if (items != null) {
-            for (String s : items) {
-                arr.add(s);
-            }
-        }
-        return arr;
     }
 
     private static String requireNonBlankString(JsonObject obj, String key) {
@@ -752,18 +828,5 @@ public final class EntitlementModels {
         JsonElement el = obj.get(key);
         if (el == null || el.isJsonNull() || !el.isJsonPrimitive()) return null;
         return el.getAsInt();
-    }
-
-    private static List<String> optStringList(JsonObject obj, String key) {
-        if (obj == null || !obj.has(key)) return null;
-        JsonElement el = obj.get(key);
-        if (el == null || !el.isJsonArray()) return null;
-        List<String> out = new ArrayList<>();
-        for (JsonElement item : el.getAsJsonArray()) {
-            if (item != null && item.isJsonPrimitive()) {
-                out.add(item.getAsString());
-            }
-        }
-        return List.copyOf(out);
     }
 }

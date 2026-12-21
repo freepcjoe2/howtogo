@@ -1,7 +1,11 @@
 package bili.dongsz.howtogo.export.tfg.entitlement;
 
+import com.google.gson.JsonObject;
+
+import java.util.List;
+
 /**
- * Abstraction over the JavaScript entitlement script evaluator so the core mod
+ * Abstraction over the JavaScript bundle script evaluator so the core mod
  * degrades gracefully if KubeJS/Rhino is not installed at runtime.
  */
 public interface EntitlementScriptRuntime {
@@ -9,9 +13,15 @@ public interface EntitlementScriptRuntime {
     boolean isAvailable();
 
     EntitlementModels.ScriptEvaluationResult evaluate(
-        EntitlementModels.EntitlementRecord entitlement,
+        EntitlementModels.EntitlementRecord instance,
+        List<EntitlementModels.BundleEntrySlot> matchedSlots,
         EntitlementModels.ExecutionContext context,
         EntitlementModels.TransactionalDiffBuffer diffBuffer
+    );
+
+    List<JsonObject> evaluateDisplay(
+        EntitlementModels.EntitlementRecord instance,
+        long nowUtcMs
     );
 
     static EntitlementScriptRuntime createDefault(int maxInstructions, long maxWallMs) {
@@ -31,13 +41,22 @@ public interface EntitlementScriptRuntime {
 
         @Override
         public EntitlementModels.ScriptEvaluationResult evaluate(
-            EntitlementModels.EntitlementRecord entitlement,
+            EntitlementModels.EntitlementRecord instance,
+            List<EntitlementModels.BundleEntrySlot> matchedSlots,
             EntitlementModels.ExecutionContext context,
             EntitlementModels.TransactionalDiffBuffer diffBuffer
         ) {
             return EntitlementModels.ScriptEvaluationResult.denied(
                 "Rhino runtime (KubeJS) is not installed on this server"
             );
+        }
+
+        @Override
+        public List<JsonObject> evaluateDisplay(
+            EntitlementModels.EntitlementRecord instance,
+            long nowUtcMs
+        ) {
+            return List.of();
         }
     }
 }

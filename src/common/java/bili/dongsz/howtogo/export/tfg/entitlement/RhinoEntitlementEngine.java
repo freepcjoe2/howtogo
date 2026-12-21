@@ -1,5 +1,6 @@
 package bili.dongsz.howtogo.export.tfg.entitlement;
 
+import com.google.gson.JsonObject;
 import dev.latvian.mods.rhino.BaseFunction;
 import dev.latvian.mods.rhino.Context;
 import dev.latvian.mods.rhino.Function;
@@ -20,14 +21,14 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Sandboxed {@code dev.latvian.mods.rhino} execution engine for pre-compiled entitlement scripts.
- * Enforces strict ClassShutter + WrapFactory lockdown, per-invocation instruction & wall-time
- * budgets, compiled-script caching by {@code script_hash}, and transactional diff buffering.
+ * {@code dev.latvian.mods.rhino} execution engine for pre-compiled bundle scripts (API v2).
+ * Trusted authoring model: standard JS features are permitted while JVM reflection is blocked
+ * via ClassShutter + WrapFactory and runaway loops are guarded by instruction/wall-time budgets.
  */
 public final class RhinoEntitlementEngine implements EntitlementScriptRuntime {
 
-    public static final int DEFAULT_MAX_INSTRUCTIONS = 50_000;
-    public static final long DEFAULT_MAX_WALL_MS = 25L;
+    public static final int DEFAULT_MAX_INSTRUCTIONS = 500_000;
+    public static final long DEFAULT_MAX_WALL_MS = 100L;
     private static final int MAX_CACHED_SCRIPTS = 256;
     private static final int MAX_CONVERSION_DEPTH = 16;
 
@@ -59,40 +60,66 @@ public final class RhinoEntitlementEngine implements EntitlementScriptRuntime {
 
     @Override
     public EntitlementModels.ScriptEvaluationResult evaluate(
-        EntitlementModels.EntitlementRecord entitlement,
+        EntitlementModels.EntitlementRecord instance,
+        List<EntitlementModels.BundleEntrySlot> matchedSlots,
         EntitlementModels.ExecutionContext context,
         EntitlementModels.TransactionalDiffBuffer diffBuffer
     ) {
-        String scriptJs = entitlement.scriptJs();
+        String scriptJs = instance.scriptJs();
         if (scriptJs == null || scriptJs.isBlank()) {
             return EntitlementModels.ScriptEvaluationResult.allowed();
         }
+        if (matchedSlots == null || matchedSlots.isEmpty()) {
+            return EntitlementModels.ScriptEvaluationResult.denied("No matching bundle entry for command");
+        }
 
-        String cacheKey = (entitlement.scriptHash() != null && !entitlement.scriptHash().isBlank())
-            ? entitlement.scriptHash().trim()
+        String cacheKey = (instance.scriptHash() != null && !instance.scriptHash().isBlank())
+            ? instance.scriptHash().trim()
             : sha256Hex(scriptJs);
 
         SandboxedContext cx = new SandboxedContext(maxInstructions, maxWallNanos);
         try {
             ScriptableObject scope = cx.initSafeStandardObjects();
-            stripDangerousGlobals(scope, cx);
+            stripJavaReflectionGlobals(scope, cx);
 
             Script compiled = compiledCache.get(cacheKey);
             if (compiled == null) {
-                compiled = cx.compileString(scriptJs, "entitlement-" + entitlement.id() + ".js", 1, null);
+                compiled = cx.compileString(scriptJs, "bundle-" + instance.bundleId() + ".js", 1, null);
                 compiledCache.put(cacheKey, compiled);
             }
 
             compiled.exec(cx, scope);
 
-            Object evalFnObj = ScriptableObject.getProperty(scope, "evaluate", cx);
-            if (!(evalFnObj instanceof Function evalFn)) {
-                return EntitlementModels.ScriptEvaluationResult.denied("Script does not define evaluate(ctx)");
+            Object bundleObj = ScriptableObject.getProperty(scope, "bundle", cx);
+            if (!(bundleObj instanceof Scriptable bundleScriptable) || Undefined.isUndefined(bundleObj)) {
+                return EntitlementModels.ScriptEvaluationResult.denied("Script does not define `bundle`");
+            }
+            Object authFnObj = ScriptableObject.getProperty(bundleScriptable, "authorize", cx);
+            if (!(authFnObj instanceof Function authFn)) {
+                return EntitlementModels.ScriptEvaluationResult.denied("`bundle.authorize` must be a function");
             }
 
-            Scriptable jsCtx = buildJsContext(cx, scope, entitlement, context, diffBuffer);
-            Object rawResult = evalFn.call(cx, scope, scope, new Object[]{jsCtx});
-            return parseEvaluationResult(cx, rawResult);
+            Scriptable jsInstance = buildJsInstanceHandle(cx, scope, instance, diffBuffer);
+            Scriptable jsCtx = buildJsAuthorizeContext(
+                cx, scope, instance, matchedSlots, context, jsInstance
+            );
+            Object rawResult = authFn.call(cx, scope, bundleScriptable, new Object[]{jsCtx});
+            EntitlementModels.ScriptEvaluationResult evalRes = parseEvaluationResult(cx, rawResult);
+
+            if (evalRes.ok()) {
+                Object liveStateObj = ScriptableObject.getProperty(jsInstance, "state", cx);
+                Object javaState = jsToJava(cx, liveStateObj, 0);
+                if (javaState instanceof Map<?, ?> map) {
+                    Map<String, Object> nextState = new LinkedHashMap<>();
+                    for (Map.Entry<?, ?> e : map.entrySet()) {
+                        if (e.getKey() != null) {
+                            nextState.put(String.valueOf(e.getKey()), e.getValue());
+                        }
+                    }
+                    diffBuffer.replaceState(nextState);
+                }
+            }
+            return evalRes;
         } catch (ScriptBudgetExceededError err) {
             return EntitlementModels.ScriptEvaluationResult.denied(err.getMessage());
         } catch (Throwable err) {
@@ -103,13 +130,72 @@ public final class RhinoEntitlementEngine implements EntitlementScriptRuntime {
         }
     }
 
+    @Override
+    public List<JsonObject> evaluateDisplay(
+        EntitlementModels.EntitlementRecord instance,
+        long nowUtcMs
+    ) {
+        String scriptJs = instance.scriptJs();
+        if (scriptJs == null || scriptJs.isBlank()) {
+            return List.of();
+        }
+        String cacheKey = (instance.scriptHash() != null && !instance.scriptHash().isBlank())
+            ? instance.scriptHash().trim()
+            : sha256Hex(scriptJs);
+
+        SandboxedContext cx = new SandboxedContext(maxInstructions, maxWallNanos);
+        try {
+            ScriptableObject scope = cx.initSafeStandardObjects();
+            stripJavaReflectionGlobals(scope, cx);
+
+            Script compiled = compiledCache.get(cacheKey);
+            if (compiled == null) {
+                compiled = cx.compileString(scriptJs, "bundle-" + instance.bundleId() + ".js", 1, null);
+                compiledCache.put(cacheKey, compiled);
+            }
+
+            compiled.exec(cx, scope);
+
+            Object bundleObj = ScriptableObject.getProperty(scope, "bundle", cx);
+            if (!(bundleObj instanceof Scriptable bundleScriptable) || Undefined.isUndefined(bundleObj)) {
+                return List.of();
+            }
+            Object displayFnObj = ScriptableObject.getProperty(bundleScriptable, "display", cx);
+            if (!(displayFnObj instanceof Function displayFn)) {
+                return List.of();
+            }
+
+            Scriptable jsCtx = cx.newObject(scope);
+            putProp(cx, jsCtx, "nowUtcMs", (double) nowUtcMs);
+
+            Scriptable jsInst = cx.newObject(scope);
+            putProp(cx, jsInst, "id", instance.id());
+            putProp(cx, jsInst, "bundleId", instance.bundleId());
+            putProp(cx, jsInst, "bundleName", instance.bundleName());
+            putProp(cx, jsInst, "remainingUses", instance.remainingUses());
+            putProp(cx, jsInst, "validFrom", instance.validFrom());
+            putProp(cx, jsInst, "validUntil", instance.validUntil());
+            putProp(cx, jsInst, "grantedBy", instance.grantedBy());
+            putProp(cx, jsInst, "entries", slotsToJsArray(cx, scope, instance.entries()));
+            putProp(cx, jsInst, "defaultState", javaToJs(cx, scope, instance.defaultState(), 0));
+            putProp(cx, jsInst, "state", javaToJs(cx, scope, instance.state(), 0));
+            putProp(cx, jsCtx, "instance", jsInst);
+
+            Object rawDisplay = displayFn.call(cx, scope, bundleScriptable, new Object[]{jsCtx});
+            Object javaDisplay = jsToJava(cx, rawDisplay, 0);
+            return EntitlementModels.sanitizeDisplayList(javaDisplay);
+        } catch (Throwable err) {
+            return List.of();
+        }
+    }
+
     public int getCachedScriptCount() {
         return compiledCache.size();
     }
 
-    private static void stripDangerousGlobals(ScriptableObject scope, Context cx) {
+    private static void stripJavaReflectionGlobals(ScriptableObject scope, Context cx) {
         String[] blocked = {
-            "eval", "Packages", "java", "javax", "org", "com", "edu", "net",
+            "Packages", "java", "javax", "org", "com", "edu", "net",
             "JavaImporter", "JavaAdapter", "importClass", "importPackage", "getClass"
         };
         for (String name : blocked) {
@@ -117,58 +203,45 @@ public final class RhinoEntitlementEngine implements EntitlementScriptRuntime {
         }
     }
 
-    private static Scriptable buildJsContext(
+    private static Scriptable buildJsInstanceHandle(
         Context cx,
         Scriptable scope,
-        EntitlementModels.EntitlementRecord entitlement,
-        EntitlementModels.ExecutionContext context,
+        EntitlementModels.EntitlementRecord instance,
         EntitlementModels.TransactionalDiffBuffer diffBuffer
     ) {
-        Scriptable jsCtx = cx.newObject(scope);
-        putReadOnly(cx, jsCtx, "command", context.command());
-        putReadOnly(cx, jsCtx, "root", context.root());
-        putReadOnly(cx, jsCtx, "args", toJsArray(cx, scope, context.args()));
-        putReadOnly(cx, jsCtx, "nowUtcMs", (double) context.nowUtcMs());
+        Scriptable jsInst = cx.newObject(scope);
+        putProp(cx, jsInst, "id", instance.id());
+        putProp(cx, jsInst, "bundleId", instance.bundleId());
+        putProp(cx, jsInst, "bundleName", instance.bundleName());
+        putProp(cx, jsInst, "priority", instance.priority());
+        putProp(cx, jsInst, "remainingUses", diffBuffer.getRemainingUses());
+        putProp(cx, jsInst, "validFrom", instance.validFrom());
+        putProp(cx, jsInst, "validUntil", instance.validUntil());
+        putProp(cx, jsInst, "grantedBy", instance.grantedBy());
+        putProp(cx, jsInst, "entries", slotsToJsArray(cx, scope, instance.entries()));
+        putProp(cx, jsInst, "defaultState", javaToJs(cx, scope, instance.defaultState(), 0));
+        putProp(cx, jsInst, "state", javaToJs(cx, scope, diffBuffer.getWorkingState(), 0));
 
-        // ctx.player
-        EntitlementModels.PlayerSnapshot p = context.player();
-        Scriptable jsPlayer = cx.newObject(scope);
-        putReadOnly(cx, jsPlayer, "uuid", p.uuid());
-        putReadOnly(cx, jsPlayer, "name", p.name());
-        putReadOnly(cx, jsPlayer, "dimension", p.dimension());
-        putReadOnly(cx, jsPlayer, "x", p.x());
-        putReadOnly(cx, jsPlayer, "y", p.y());
-        putReadOnly(cx, jsPlayer, "z", p.z());
-        putReadOnly(cx, jsPlayer, "gameMode", p.gameMode());
-        putReadOnly(cx, jsPlayer, "tags", toJsArray(cx, scope, p.tags()));
-        putReadOnly(cx, jsPlayer, "isOp", p.isOp());
-        putReadOnly(cx, jsCtx, "player", jsPlayer);
+        ScriptableObject.putProperty(jsInst, "setState", new BaseFunction() {
+            @Override
+            public Object call(Context callCx, Scriptable callScope, Scriptable thisObj, Object[] args) {
+                Object arg = args != null && args.length > 0 ? args[0] : null;
+                Object javaVal = jsToJava(callCx, arg, 0);
+                if (javaVal instanceof Map<?, ?> map) {
+                    Map<String, Object> next = new LinkedHashMap<>();
+                    for (Map.Entry<?, ?> e : map.entrySet()) {
+                        if (e.getKey() != null) {
+                            next.put(String.valueOf(e.getKey()), e.getValue());
+                        }
+                    }
+                    diffBuffer.replaceState(next);
+                    putProp(callCx, jsInst, "state", javaToJs(callCx, callScope, diffBuffer.getWorkingState(), 0));
+                }
+                return Undefined.instance;
+            }
+        }, cx);
 
-        // ctx.world
-        EntitlementModels.WorldSnapshot w = context.world();
-        Scriptable jsWorld = cx.newObject(scope);
-        putReadOnly(cx, jsWorld, "dayTime", (double) w.dayTime());
-        putReadOnly(cx, jsWorld, "gameTime", (double) w.gameTime());
-        putReadOnly(cx, jsWorld, "isDay", w.isDay());
-        putReadOnly(cx, jsWorld, "isNight", w.isNight());
-        putReadOnly(cx, jsWorld, "isRaining", w.isRaining());
-        putReadOnly(cx, jsWorld, "isThundering", w.isThundering());
-        putReadOnly(cx, jsCtx, "world", jsWorld);
-
-        // ctx.entitlement (ActiveEntitlementHandle with transactional diff buffer)
-        Scriptable jsEnt = cx.newObject(scope);
-        putReadOnly(cx, jsEnt, "id", entitlement.id());
-        putReadOnly(cx, jsEnt, "priority", entitlement.priority());
-        putReadOnly(cx, jsEnt, "rootCommands", toJsArray(cx, scope, entitlement.rootCommands()));
-        ScriptableObject.putProperty(jsEnt, "remainingUses", diffBuffer.getRemainingUses(), cx);
-        putReadOnly(cx, jsEnt, "validFrom", entitlement.validFrom());
-        putReadOnly(cx, jsEnt, "validUntil", entitlement.validUntil());
-        putReadOnly(cx, jsEnt, "grantedBy", entitlement.grantedBy());
-        ScriptableObject.putProperty(
-            jsEnt, "customData", javaToJs(cx, scope, diffBuffer.getCurrentCustomDataView(), 0), cx
-        );
-
-        ScriptableObject.putProperty(jsEnt, "setRemainingUses", new BaseFunction() {
+        ScriptableObject.putProperty(jsInst, "setRemainingUses", new BaseFunction() {
             @Override
             public Object call(Context callCx, Scriptable callScope, Scriptable thisObj, Object[] args) {
                 Object arg = args != null && args.length > 0 ? args[0] : null;
@@ -179,12 +252,12 @@ public final class RhinoEntitlementEngine implements EntitlementScriptRuntime {
                 } else {
                     throw new IllegalArgumentException("setRemainingUses expects a number or null");
                 }
-                ScriptableObject.putProperty(jsEnt, "remainingUses", diffBuffer.getRemainingUses(), callCx);
+                putProp(callCx, jsInst, "remainingUses", diffBuffer.getRemainingUses());
                 return Undefined.instance;
             }
         }, cx);
 
-        ScriptableObject.putProperty(jsEnt, "consumeUse", new BaseFunction() {
+        ScriptableObject.putProperty(jsInst, "consumeUse", new BaseFunction() {
             @Override
             public Object call(Context callCx, Scriptable callScope, Scriptable thisObj, Object[] args) {
                 int amount = 1;
@@ -196,118 +269,190 @@ public final class RhinoEntitlementEngine implements EntitlementScriptRuntime {
                     }
                 }
                 boolean ok = diffBuffer.consumeUse(amount);
-                ScriptableObject.putProperty(jsEnt, "remainingUses", diffBuffer.getRemainingUses(), callCx);
+                putProp(callCx, jsInst, "remainingUses", diffBuffer.getRemainingUses());
                 return ok;
             }
         }, cx);
 
-        ScriptableObject.putProperty(jsEnt, "getCustomData", new BaseFunction() {
-            @Override
-            public Object call(Context callCx, Scriptable callScope, Scriptable thisObj, Object[] args) {
-                if (args == null || args.length == 0 || args[0] == null || Undefined.isUndefined(args[0])) {
-                    return Undefined.instance;
-                }
-                String key = String.valueOf(args[0]);
-                Object val = diffBuffer.getCustomData(key);
-                if (val == null) {
-                    return Undefined.instance;
-                }
-                return javaToJs(callCx, callScope, val, 0);
-            }
-        }, cx);
+        return jsInst;
+    }
 
-        ScriptableObject.putProperty(jsEnt, "setCustomData", new BaseFunction() {
-            @Override
-            public Object call(Context callCx, Scriptable callScope, Scriptable thisObj, Object[] args) {
-                if (args == null || args.length < 2 || args[0] == null || Undefined.isUndefined(args[0])) {
-                    return Undefined.instance;
-                }
-                String key = String.valueOf(args[0]);
-                Object javaVal = jsToJava(callCx, args[1], 0);
-                diffBuffer.setCustomData(key, javaVal);
-                ScriptableObject.putProperty(
-                    jsEnt, "customData",
-                    javaToJs(callCx, callScope, diffBuffer.getCurrentCustomDataView(), 0),
-                    callCx
-                );
-                return Undefined.instance;
-            }
-        }, cx);
+    private static Scriptable buildJsAuthorizeContext(
+        Context cx,
+        Scriptable scope,
+        EntitlementModels.EntitlementRecord instance,
+        List<EntitlementModels.BundleEntrySlot> matchedSlots,
+        EntitlementModels.ExecutionContext context,
+        Scriptable jsInstance
+    ) {
+        Scriptable jsCtx = cx.newObject(scope);
 
-        ScriptableObject.putProperty(jsEnt, "deleteCustomData", new BaseFunction() {
-            @Override
-            public Object call(Context callCx, Scriptable callScope, Scriptable thisObj, Object[] args) {
-                if (args == null || args.length < 1 || args[0] == null || Undefined.isUndefined(args[0])) {
-                    return Undefined.instance;
-                }
-                String key = String.valueOf(args[0]);
-                diffBuffer.deleteCustomData(key);
-                ScriptableObject.putProperty(
-                    jsEnt, "customData",
-                    javaToJs(callCx, callScope, diffBuffer.getCurrentCustomDataView(), 0),
-                    callCx
-                );
-                return Undefined.instance;
-            }
-        }, cx);
+        // ctx.action
+        Scriptable jsAction = cx.newObject(scope);
+        putProp(cx, jsAction, "kind", "command");
+        putProp(cx, jsAction, "command", context.command());
+        putProp(cx, jsAction, "root", context.root());
+        putProp(cx, jsAction, "args", toJsStringArray(cx, scope, context.args()));
+        putProp(cx, jsCtx, "action", jsAction);
 
-        putReadOnly(cx, jsCtx, "entitlement", jsEnt);
+        putProp(cx, jsCtx, "nowUtcMs", (double) context.nowUtcMs());
 
-        // ctx.entitlements (read-only summary array)
-        List<EntitlementModels.EntitlementRecord> list = context.playerEntitlements();
+        // ctx.player
+        EntitlementModels.PlayerSnapshot p = context.player();
+        Scriptable jsPlayer = cx.newObject(scope);
+        putProp(cx, jsPlayer, "uuid", p.uuid());
+        putProp(cx, jsPlayer, "name", p.name());
+        putProp(cx, jsPlayer, "dimension", p.dimension());
+        putProp(cx, jsPlayer, "x", p.x());
+        putProp(cx, jsPlayer, "y", p.y());
+        putProp(cx, jsPlayer, "z", p.z());
+        putProp(cx, jsPlayer, "gameMode", p.gameMode());
+        putProp(cx, jsPlayer, "tags", toJsStringArray(cx, scope, p.tags()));
+        putProp(cx, jsPlayer, "isOp", p.isOp());
+        putProp(cx, jsCtx, "player", jsPlayer);
+
+        // ctx.world
+        EntitlementModels.WorldSnapshot w = context.world();
+        Scriptable jsWorld = cx.newObject(scope);
+        putProp(cx, jsWorld, "dayTime", (double) w.dayTime());
+        putProp(cx, jsWorld, "gameTime", (double) w.gameTime());
+        putProp(cx, jsWorld, "isDay", w.isDay());
+        putProp(cx, jsWorld, "isNight", w.isNight());
+        putProp(cx, jsWorld, "isRaining", w.isRaining());
+        putProp(cx, jsWorld, "isThundering", w.isThundering());
+        putProp(cx, jsCtx, "world", jsWorld);
+
+        // ctx.matchedEntries & ctx.entry
+        Scriptable matchedArr = slotsToJsArray(cx, scope, matchedSlots);
+        putProp(cx, jsCtx, "matchedEntries", matchedArr);
+        putProp(cx, jsCtx, "entry", slotToJs(cx, scope, matchedSlots.get(0)));
+
+        // ctx.instance
+        putProp(cx, jsCtx, "instance", jsInstance);
+
+        // ctx.instances (read-only summary array)
+        List<EntitlementModels.EntitlementRecord> list = context.playerInstances();
         Object[] summaryArr = new Object[list.size()];
         for (int i = 0; i < list.size(); i++) {
             EntitlementModels.EntitlementRecord r = list.get(i);
             Scriptable s = cx.newObject(scope);
-            putReadOnly(cx, s, "id", r.id());
-            putReadOnly(cx, s, "priority", r.priority());
-            putReadOnly(cx, s, "rootCommands", toJsArray(cx, scope, r.rootCommands()));
-            putReadOnly(cx, s, "remainingUses", r.remainingUses());
-            putReadOnly(cx, s, "customData", javaToJs(cx, scope, r.customData(), 0));
+            putProp(cx, s, "id", r.id());
+            putProp(cx, s, "bundleId", r.bundleId());
+            putProp(cx, s, "bundleName", r.bundleName());
+            putProp(cx, s, "priority", r.priority());
+            putProp(cx, s, "remainingUses", r.remainingUses());
+            putProp(cx, s, "entries", slotsToJsArray(cx, scope, r.entries()));
+            putProp(cx, s, "state", javaToJs(cx, scope, r.state(), 0));
             summaryArr[i] = s;
         }
-        putReadOnly(cx, jsCtx, "entitlements", cx.newArray(scope, summaryArr));
+        putProp(cx, jsCtx, "instances", cx.newArray(scope, summaryArr));
         return jsCtx;
+    }
+
+    private static Scriptable slotsToJsArray(
+        Context cx,
+        Scriptable scope,
+        List<EntitlementModels.BundleEntrySlot> slots
+    ) {
+        if (slots == null || slots.isEmpty()) {
+            return cx.newArray(scope, new Object[0]);
+        }
+        Object[] arr = new Object[slots.size()];
+        for (int i = 0; i < slots.size(); i++) {
+            arr[i] = slotToJs(cx, scope, slots.get(i));
+        }
+        return cx.newArray(scope, arr);
+    }
+
+    private static Scriptable slotToJs(
+        Context cx,
+        Scriptable scope,
+        EntitlementModels.BundleEntrySlot slot
+    ) {
+        Scriptable obj = cx.newObject(scope);
+        putProp(cx, obj, "slotIndex", slot.slotIndex());
+        putProp(cx, obj, "slotId", slot.slotId());
+        putProp(cx, obj, "entryId", slot.entryId());
+        putProp(cx, obj, "name", slot.name());
+        putProp(cx, obj, "type", slot.type());
+        putProp(cx, obj, "metadata", javaToJs(cx, scope, slot.metadata(), 0));
+        putProp(cx, obj, "slotMetadata", javaToJs(cx, scope, slot.slotMetadata(), 0));
+        return obj;
     }
 
     private static EntitlementModels.ScriptEvaluationResult parseEvaluationResult(Context cx, Object rawResult) {
         if (!(rawResult instanceof Scriptable resObj) || Undefined.isUndefined(rawResult)) {
-            return EntitlementModels.ScriptEvaluationResult.denied("evaluate(ctx) must return an object");
+            return EntitlementModels.ScriptEvaluationResult.denied("bundle.authorize(ctx) must return an object");
         }
 
         Object okVal = ScriptableObject.getProperty(resObj, "ok", cx);
         boolean ok = Boolean.TRUE.equals(okVal);
 
-        Object reasonVal = ScriptableObject.getProperty(resObj, "reason", cx);
-        String reason = (reasonVal == null || reasonVal == Scriptable.NOT_FOUND || Undefined.isUndefined(reasonVal))
-            ? null
-            : String.valueOf(reasonVal);
-
-        boolean hasPermOverride = false;
-        Integer permOverride = null;
-        if (ScriptableObject.hasProperty(resObj, "grantPermissionLevel", cx)) {
-            Object permVal = ScriptableObject.getProperty(resObj, "grantPermissionLevel", cx);
-            if (!Undefined.isUndefined(permVal) && permVal != Scriptable.NOT_FOUND) {
-                hasPermOverride = true;
-                if (permVal == null) {
-                    permOverride = null;
-                } else if (permVal instanceof Number n) {
-                    int lvl = (int) Math.floor(n.doubleValue());
-                    permOverride = Math.max(0, Math.min(4, lvl));
-                } else {
-                    hasPermOverride = false;
+        if (ok) {
+            boolean hasPermOverride = false;
+            Integer permOverride = null;
+            if (ScriptableObject.hasProperty(resObj, "grantPermissionLevel", cx)) {
+                Object permVal = ScriptableObject.getProperty(resObj, "grantPermissionLevel", cx);
+                if (!Undefined.isUndefined(permVal) && permVal != Scriptable.NOT_FOUND) {
+                    hasPermOverride = true;
+                    if (permVal == null) {
+                        permOverride = null;
+                    } else if (permVal instanceof Number n) {
+                        int lvl = (int) Math.floor(n.doubleValue());
+                        permOverride = Math.max(0, Math.min(4, lvl));
+                    } else {
+                        hasPermOverride = false;
+                    }
                 }
+            }
+            String deductOnOverride = null;
+            Object deductVal = ScriptableObject.getProperty(resObj, "deductOn", cx);
+            if (deductVal != null && deductVal != Scriptable.NOT_FOUND && !Undefined.isUndefined(deductVal)) {
+                String d = String.valueOf(deductVal).trim();
+                if ("success".equalsIgnoreCase(d) || "attempt".equalsIgnoreCase(d)) {
+                    deductOnOverride = d.toLowerCase();
+                }
+            }
+            return new EntitlementModels.ScriptEvaluationResult(
+                true, null, hasPermOverride, permOverride, deductOnOverride
+            );
+        }
+
+        EntitlementModels.DenialFeedback denial = null;
+        Object denialVal = ScriptableObject.getProperty(resObj, "denial", cx);
+        if (denialVal != null && denialVal != Scriptable.NOT_FOUND && !Undefined.isUndefined(denialVal)) {
+            if (denialVal instanceof Scriptable dObj) {
+                Object msgVal = ScriptableObject.getProperty(dObj, "message", cx);
+                String msg = (msgVal == null || msgVal == Scriptable.NOT_FOUND || Undefined.isUndefined(msgVal))
+                    ? null
+                    : String.valueOf(msgVal);
+                Object codeVal = ScriptableObject.getProperty(dObj, "code", cx);
+                String code = (codeVal == null || codeVal == Scriptable.NOT_FOUND || Undefined.isUndefined(codeVal))
+                    ? null
+                    : String.valueOf(codeVal);
+                Object toneVal = ScriptableObject.getProperty(dObj, "tone", cx);
+                String tone = (toneVal == null || toneVal == Scriptable.NOT_FOUND || Undefined.isUndefined(toneVal))
+                    ? "error"
+                    : String.valueOf(toneVal);
+                denial = EntitlementModels.DenialFeedback.of(msg, code, tone);
+            } else {
+                denial = EntitlementModels.DenialFeedback.of(String.valueOf(denialVal), null, "error");
+            }
+        } else {
+            Object reasonVal = ScriptableObject.getProperty(resObj, "reason", cx);
+            if (reasonVal != null && reasonVal != Scriptable.NOT_FOUND && !Undefined.isUndefined(reasonVal)) {
+                denial = EntitlementModels.DenialFeedback.of(String.valueOf(reasonVal), null, "error");
             }
         }
 
-        return new EntitlementModels.ScriptEvaluationResult(ok, reason, hasPermOverride, permOverride);
+        return EntitlementModels.ScriptEvaluationResult.denied(denial);
     }
 
-    private static void putReadOnly(Context cx, Scriptable obj, String name, Object value) {
+    private static void putProp(Context cx, Scriptable obj, String name, Object value) {
         ScriptableObject.putProperty(obj, name, value, cx);
     }
 
-    private static Scriptable toJsArray(Context cx, Scriptable scope, List<String> items) {
+    private static Scriptable toJsStringArray(Context cx, Scriptable scope, List<String> items) {
         Object[] arr = items == null ? new Object[0] : items.toArray();
         return cx.newArray(scope, arr);
     }
@@ -407,12 +552,12 @@ public final class RhinoEntitlementEngine implements EntitlementScriptRuntime {
 
         @Override
         public Scriptable wrapAsJavaObject(Context cx, Scriptable scope, Object javaObject, Class<?> staticType) {
-            throw new SecurityException("Java object access is disabled in entitlement scripts");
+            throw new SecurityException("Java object access is disabled in bundle scripts");
         }
 
         @Override
         public Scriptable wrapJavaClass(Context cx, Scriptable scope, Class<?> javaClass) {
-            throw new SecurityException("Java class access is disabled in entitlement scripts");
+            throw new SecurityException("Java class access is disabled in bundle scripts");
         }
     }
 
