@@ -40,3 +40,10 @@ mandatory = ${xaerolib_mandatory}
 versionRange = "${xaerolib_range}"
 ordering = "NONE"
 side = "CLIENT"
+
+[[dependencies.howtogo]]
+modId = "kubejs"
+mandatory = false
+versionRange = "[2001.6,)"
+ordering = "AFTER"
+side = "BOTH"

@@ -50,6 +50,12 @@ public final class RoadSyncConfig {
     private static final ForgeConfigSpec.IntValue CHAT_OUTBOX_POLL_INTERVAL_SECONDS;
     private static final ForgeConfigSpec.BooleanValue CHAT_BRIDGE_SYSTEM_EVENTS;
 
+    private static final ForgeConfigSpec.BooleanValue ENTITLEMENTS_ENABLED;
+    private static final ForgeConfigSpec.IntValue SUDO_PERMISSION_LEVEL;
+    private static final ForgeConfigSpec.BooleanValue ENTITLEMENTS_PUSH_DELTAS_ENABLED;
+    private static final ForgeConfigSpec.IntValue ENTITLEMENT_SCRIPT_MAX_INSTRUCTIONS;
+    private static final ForgeConfigSpec.IntValue ENTITLEMENT_SCRIPT_MAX_WALL_MS;
+
     static {
         ForgeConfigSpec.Builder builder = new ForgeConfigSpec.Builder();
 
@@ -192,6 +198,31 @@ public final class RoadSyncConfig {
         CHAT_BRIDGE_SYSTEM_EVENTS = builder
                 .comment("Whether to include player join, leave, and death system events in the TFG Online chat stream in addition to player chat (overridden by TFG_HELPER_CHAT_BRIDGE_SYSTEM_EVENTS).")
                 .define("chat_bridge_system_events", true);
+
+        builder.pop();
+
+        builder.comment("TFG Online Entitlement System & consolidated /sudo command settings.")
+                .push("entitlements");
+
+        ENTITLEMENTS_ENABLED = builder
+                .comment("Whether the Entitlement System and Protocol v3 encrypted endpoints are enabled (overridden by TFG_HELPER_ENTITLEMENTS_ENABLED).")
+                .define("enabled", true);
+
+        SUDO_PERMISSION_LEVEL = builder
+                .comment("Minimum OP permission level required to run /sudo <command> (overridden by TFG_HELPER_SUDO_PERMISSION_LEVEL).")
+                .defineInRange("sudo_permission_level", 3, 0, 4);
+
+        ENTITLEMENTS_PUSH_DELTAS_ENABLED = builder
+                .comment("Whether to immediately push committed entitlement deltas to web_app_url/api/v1/server/entitlements/deltas (overridden by TFG_HELPER_ENTITLEMENTS_PUSH_ENABLED).")
+                .define("push_deltas_enabled", true);
+
+        ENTITLEMENT_SCRIPT_MAX_INSTRUCTIONS = builder
+                .comment("Maximum Rhino instruction budget per entitlement script invocation.")
+                .defineInRange("script_max_instructions", 500_000, 1_000, 5_000_000);
+
+        ENTITLEMENT_SCRIPT_MAX_WALL_MS = builder
+                .comment("Maximum wall-clock milliseconds per entitlement script invocation.")
+                .defineInRange("script_max_wall_ms", 100, 5, 1000);
 
         builder.pop();
         SPEC = builder.build();
@@ -441,6 +472,44 @@ public final class RoadSyncConfig {
             return Boolean.parseBoolean(envVal.trim());
         }
         return !SPEC.isLoaded() || CHAT_BRIDGE_SYSTEM_EVENTS.get();
+    }
+
+    public static boolean entitlementsEnabled() {
+        String envVal = System.getenv("TFG_HELPER_ENTITLEMENTS_ENABLED");
+        if (envVal != null && !envVal.isBlank()) {
+            return Boolean.parseBoolean(envVal.trim());
+        }
+        return !SPEC.isLoaded() || ENTITLEMENTS_ENABLED.get();
+    }
+
+    public static int sudoPermissionLevel() {
+        String envVal = System.getenv("TFG_HELPER_SUDO_PERMISSION_LEVEL");
+        if (envVal != null && !envVal.isBlank()) {
+            try {
+                int parsed = Integer.parseInt(envVal.trim());
+                if (parsed >= 0 && parsed <= 4) {
+                    return parsed;
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return SPEC.isLoaded() ? SUDO_PERMISSION_LEVEL.get() : 3;
+    }
+
+    public static boolean entitlementsPushEnabled() {
+        String envVal = System.getenv("TFG_HELPER_ENTITLEMENTS_PUSH_ENABLED");
+        if (envVal != null && !envVal.isBlank()) {
+            return Boolean.parseBoolean(envVal.trim());
+        }
+        return !SPEC.isLoaded() || ENTITLEMENTS_PUSH_DELTAS_ENABLED.get();
+    }
+
+    public static int entitlementScriptMaxInstructions() {
+        return SPEC.isLoaded() ? ENTITLEMENT_SCRIPT_MAX_INSTRUCTIONS.get() : 500_000;
+    }
+
+    public static int entitlementScriptMaxWallMs() {
+        return SPEC.isLoaded() ? ENTITLEMENT_SCRIPT_MAX_WALL_MS.get() : 100;
     }
 
     private static String normalizeBaseUrl(String raw) {

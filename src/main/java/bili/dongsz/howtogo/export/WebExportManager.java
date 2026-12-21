@@ -1,6 +1,7 @@
 package bili.dongsz.howtogo.export;
 
 import bili.dongsz.howtogo.HowToGo;
+import bili.dongsz.howtogo.export.tfg.EntitlementManager;
 import bili.dongsz.howtogo.export.tfg.ForgeBlockMetadataResolver;
 import bili.dongsz.howtogo.export.tfg.ForgeWorldRegionProvider;
 import bili.dongsz.howtogo.export.tfg.HelperHttpServer;
@@ -119,9 +120,10 @@ public final class WebExportManager {
             httpServer.setChatEventBuffer(TfgOnlineBridge.getChatEventBuffer(activeServer));
             httpServer.setIgnVerifyStore(TfgOnlineBridge.getIgnVerifyStore());
             httpServer.setIgnVerifyResultHandler(TfgOnlineBridge.createIgnVerifyResultHandler());
+            httpServer.setEntitlementHandler(EntitlementManager.createHttpHandler());
             httpServer.start();
             HowToGo.LOGGER.info(
-                "[HowToGo] export | HTTP server listening on http://{}:{} (protocol=v{}, modVersion={}, auth={}, transport={}, chatBridge={}, chatPull={}, ignVerifyPull={}, TFGT v3 + roadmap + admin-map, snapshotInterval={}s)",
+                "[HowToGo] export | HTTP server listening on http://{}:{} (protocol=v{}, modVersion={}, auth={}, transport={}, chatBridge={}, chatPull={}, ignVerifyPull={}, entitlements={}, TFGT v3 + roadmap + admin-map, snapshotInterval={}s)",
                 httpServer.getBindAddress(),
                 httpServer.getBoundPort(),
                 HelperHttpServer.PROTOCOL_VERSION,
@@ -131,6 +133,7 @@ public final class WebExportManager {
                 httpServer.hasInboundChatHandler() ? "on" : "off",
                 httpServer.hasChatEventBuffer() ? "on" : "off",
                 httpServer.hasIgnVerifyStore() ? "on" : "off",
+                httpServer.hasEntitlementHandler() ? "on" : "off",
                 snapshotInterval
             );
             return true;
@@ -193,7 +196,7 @@ public final class WebExportManager {
             : "off";
 
         source.sendSuccess(() -> Component.literal(String.format(
-            "[HowToGo] export-http: %s (%s:%d, protocol=v%d, auth=%s, TFGT v3 512x512 + roadmap + admin-map) | interval=%ds | bounds=%s | nearRoads=%s | chatBridge=%s | outbound=%s | refreshing=%s",
+            "[HowToGo] export-http: %s (%s:%d, protocol=v%d, auth=%s, TFGT v3 512x512 + roadmap + admin-map) | interval=%ds | bounds=%s | nearRoads=%s | chatBridge=%s | entitlements=%s | outbound=%s | refreshing=%s",
             running ? "running" : "stopped",
             bind,
             port,
@@ -203,6 +206,7 @@ public final class WebExportManager {
             boundsDesc,
             nearRoadsDesc,
             chatBridgeDesc,
+            RoadSyncConfig.entitlementsEnabled() ? "on" : "off",
             webUrlDesc,
             SNAPSHOT_RUNNING.get()
         )), false);
